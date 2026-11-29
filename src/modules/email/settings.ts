@@ -39,13 +39,25 @@ interface StoredSender {
   daily_limit: number | null;
 }
 interface Stored {
-  smtp: { host: string; port: number; secure: SmtpConfig['secure']; user: string; password_enc: string | null };
+  smtp: {
+    host: string;
+    port: number;
+    secure: SmtpConfig['secure'];
+    user: string;
+    password_enc: string | null;
+  };
   senders: Partial<Record<SenderKind, StoredSender>>;
   brand: Omit<Brand, 'logo_url'>;
 }
 
 export interface MailSettingsInput {
-  smtp: { host: string; port: number; secure: SmtpConfig['secure']; user: string; password?: string | null };
+  smtp: {
+    host: string;
+    port: number;
+    secure: SmtpConfig['secure'];
+    user: string;
+    password?: string | null;
+  };
   senders: Partial<
     Record<
       SenderKind,
@@ -64,9 +76,21 @@ export interface MailSettingsInput {
 
 /** What the API returns: passwords are never included, only whether one is saved. */
 export function toPublic(s: Stored | null) {
-  const smtp = s?.smtp ?? { host: '', port: 465, secure: 'ssl' as const, user: '', password_enc: null };
+  const smtp = s?.smtp ?? {
+    host: '',
+    port: 465,
+    secure: 'ssl' as const,
+    user: '',
+    password_enc: null,
+  };
   return {
-    smtp: { host: smtp.host, port: smtp.port, secure: smtp.secure, user: smtp.user, password_set: !!smtp.password_enc },
+    smtp: {
+      host: smtp.host,
+      port: smtp.port,
+      secure: smtp.secure,
+      user: smtp.user,
+      password_set: !!smtp.password_enc,
+    },
     senders: Object.fromEntries(
       SENDER_KINDS.map((k) => {
         const x = s?.senders[k];
@@ -82,7 +106,17 @@ export function toPublic(s: Stored | null) {
           },
         ];
       }),
-    ) as Record<SenderKind, { email: string; name: string; reply_to: string | null; user: string | null; password_set: boolean; daily_limit: number | null }>,
+    ) as Record<
+      SenderKind,
+      {
+        email: string;
+        name: string;
+        reply_to: string | null;
+        user: string | null;
+        password_set: boolean;
+        daily_limit: number | null;
+      }
+    >,
     brand: { ...DEFAULT_BRAND, ...s?.brand, logo_url: null },
   };
 }
@@ -171,7 +205,13 @@ export class MailSettingsStore {
       senders: Object.fromEntries(
         Object.entries(s.senders).map(([k, v]) => [
           k,
-          { email: v.email, name: v.name, reply_to: v.reply_to, user: v.user, password: dec(v.password_enc) },
+          {
+            email: v.email,
+            name: v.name,
+            reply_to: v.reply_to,
+            user: v.user,
+            password: dec(v.password_enc),
+          },
         ]),
       ),
     };

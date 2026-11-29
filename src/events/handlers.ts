@@ -9,6 +9,10 @@ import {
   type outboxEvents,
 } from '../db/schema/index.js';
 import { randomToken, sha256 } from '../shared/crypto.js';
+import { deliver } from '../modules/email/deliver.js';
+
+const istDateTime = (d: Date) =>
+  d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
 
 export type OutboxRow = typeof outboxEvents.$inferSelect;
 
@@ -44,13 +48,30 @@ const sendInvitation: EventHandler = {
     const token = randomToken();
     const link = `${deps.env.APP_BASE_URL}/accept-invitation?token=${encodeURIComponent(token)}`;
     const where = row.tenantName ? row.tenantName : 'the school management platform';
-    await deps.mailer.send({
+    const sent = await deliver(deps, {
+      tenantId: row.inv.tenantId,
+      templateKey: 'invitation',
+      sender: 'NOREPLY',
       to: row.inv.email,
-      subject: `You're invited to ${where}`,
-      template: 'invitation',
+      toName: row.firstName,
+      recipientType: 'USER',
+      storeBody: false, // the body holds a one-time sign-in link
+      sourceEventId: event.id,
       data: { token, link, first_name: row.firstName, tenant_name: row.tenantName, kind: row.kind },
-      text: `Hello ${row.firstName},\n\nYou have been invited to ${where}.\nAccept the invitation: ${link}\n\nThis link expires on ${row.inv.expiresAt.toUTCString()}.`,
+      fields: {
+        subject: `You're invited to ${where}`,
+        headline: `You're invited to ${where}`,
+        intro: `Hello ${row.firstName}, your account is ready. Accept the invitation to choose your password.`,
+        highlights: [
+          'Sign in with your email or mobile number',
+          `Link expires ${istDateTime(row.inv.expiresAt)} IST`,
+        ],
+        facts: [],
+        button: { label: 'Accept invitation', url: link },
+        closing: 'If you were not expecting this, you can ignore this email.',
+      },
     });
+    if (sent.status !== 'SENT') return; // stays PENDING so it can be sent again
     await deps.db
       .update(invitations)
       .set({ tokenHash: sha256(token), status: 'SENT', sentAt: deps.clock.now() })
@@ -78,13 +99,29 @@ const sendPasswordReset: EventHandler = {
 
     const token = randomToken();
     const link = `${deps.env.APP_BASE_URL}/reset-password?token=${encodeURIComponent(token)}`;
-    await deps.mailer.send({
+    const sent = await deliver(deps, {
+      tenantId: null,
+      templateKey: 'password_reset',
+      sender: 'NOREPLY',
       to: row.email,
-      subject: 'Reset your password',
-      template: 'password_reset',
+      toName: row.firstName,
+      recipientType: 'USER',
+      storeBody: false, // the body holds a one-time reset link
+      sourceEventId: event.id,
       data: { token, link, first_name: row.firstName },
-      text: `Hello ${row.firstName},\n\nReset your password: ${link}\n\nIf you did not ask for this, ignore this email.`,
+      fields: {
+        subject: 'Reset your password',
+        headline: 'Reset your password',
+        intro: `Hello ${row.firstName}, we received a request to reset your password.`,
+        highlights: [
+          `Link expires ${istDateTime(row.reset.expiresAt)} IST`,
+          'If you did not ask for this, ignore this email: your password stays the same',
+        ],
+        facts: [],
+        button: { label: 'Reset password', url: link },
+      },
     });
+    if (sent.status !== 'SENT') return;
     await deps.db
       .update(passwordResetTokens)
       .set({ tokenHash: sha256(token), status: 'SENT', sentAt: deps.clock.now() })

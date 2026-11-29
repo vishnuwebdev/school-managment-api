@@ -16,7 +16,8 @@ describe('classifySmtpError', () => {
     expect([r.code, r.retryable]).toEqual(['RECIPIENT_REJECTED', false]);
     expect(r.detail).toContain('User unknown');
   });
-  it('temporary reject', () => expect(c({ responseCode: 451 })).toEqual(['TEMPORARY_REJECT', true]));
+  it('temporary reject', () =>
+    expect(c({ responseCode: 451 })).toEqual(['TEMPORARY_REJECT', true]));
   it('bad address', () => expect(c({ code: 'EENVELOPE' })).toEqual(['INVALID_ADDRESS', false]));
   it('anything else', () => expect(c(new Error('x'))).toEqual(['OTHER', true]));
   it('a MailError passes through', () => {
