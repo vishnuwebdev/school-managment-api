@@ -53,7 +53,7 @@ const EnvSchema = z.object({
   BILLING_DUE_DAYS: z.coerce.number().int().min(0).max(120).default(14),
 
   APP_BASE_URL: z.string().url().default('http://localhost:8080'),
-  MAIL_DRIVER: z.enum(['console', 'memory']).default('console'),
+  MAIL_DRIVER: z.enum(['console', 'memory', 'smtp']).default('console'),
   MAIL_FROM: z.string().default('no-reply@example.com'),
 
   /** Where uploaded files live. `s3` is reserved for the S3-compatible driver (not built yet). */
