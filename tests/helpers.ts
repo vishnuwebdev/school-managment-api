@@ -68,13 +68,13 @@ export interface Api {
   delete(url: string, body?: object): request.Test;
 }
 
-export async function createHarness(opts: { mode?: 'simple' | 'full' } = {}) {
+export async function createHarness(opts: { mode?: 'simple' | 'full'; monitoring?: boolean } = {}) {
   const clock = new TestClock();
   const mailer = new MemoryMailer();
   const env = loadEnv({ ...process.env, ...(opts.mode ? { PRODUCT_MODE: opts.mode } : {}) });
   const deps = createDeps({ mailer, clock, env });
   const svc = buildServices(deps);
-  const app = createApp(deps, svc, { extraRoutes: probeRoutes });
+  const app = createApp(deps, svc, { extraRoutes: probeRoutes, monitoring: opts.monitoring ?? false });
   await seedSuperAdmin(deps.db, SUPER.email, SUPER.password);
   const http = request(app);
 

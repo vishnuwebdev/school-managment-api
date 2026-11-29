@@ -358,6 +358,34 @@
       "when": 1794100000000,
       "tag": "0050_school_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "5",
+      "when": 1794200000000,
+      "tag": "0051_school_usage_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "5",
+      "when": 1794300000000,
+      "tag": "0052_monitoring",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "5",
+      "when": 1794400000000,
+      "tag": "0053_request_logs",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "5",
+      "when": 1794500000000,
+      "tag": "0054_system_health",
+      "breakpoints": true
     }
   ]
 }

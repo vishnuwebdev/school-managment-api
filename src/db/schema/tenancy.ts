@@ -1,6 +1,7 @@
 import {
   char,
   index,
+  int,
   json,
   mysqlEnum,
   mysqlTable,
@@ -63,6 +64,10 @@ export const tenantSettings = mysqlTable('tenant_settings', {
   logoFileId: ref('logo_file_id'),
   bannerFileId: ref('banner_file_id'),
   documentHeaderFileId: ref('document_header_file_id'),
+  /** File storage cap in MB, enforced on upload. NULL = no limit (0051). */
+  storageLimitMb: int('storage_limit_mb'),
+  /** Estimated database size threshold in MB; flags the school on the Usage page. NULL = none. */
+  databaseLimitMb: int('database_limit_mb'),
   version: version(),
   updatedBy: ref('updated_by'),
   createdAt: createdAt(),

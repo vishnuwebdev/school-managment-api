@@ -5,6 +5,8 @@ export interface RequestMeta {
   requestId: string;
   ip: string | null;
   userAgent: string | null;
+  /** Matched route pattern (e.g. "/students/:id"), set when a route is mounted. Used by monitoring. */
+  route?: string;
 }
 
 export interface ScopeGrant {

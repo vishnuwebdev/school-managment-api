@@ -12,6 +12,16 @@ import { requestId } from "./http/middleware/request-id.js";
 import { buildOpenApiDocument } from "./http/openapi.js";
 import { createPipeline } from "./http/pipeline.js";
 import { mountRoutes, type RouteDef } from "./http/route.js";
+import { platformUsageRoutes } from "./modules/usage/usage.routes.js";
+import { UsageService } from "./modules/usage/usage.service.js";
+import { MonitoringRecorder } from "./modules/monitoring/recorder.js";
+import { MonitoringService } from "./modules/monitoring/monitoring.service.js";
+import { RequestLogService } from "./modules/monitoring/logs.service.js";
+import { InsightsService } from "./modules/monitoring/insights.service.js";
+import {
+  platformMonitoringRoutes,
+  telemetryRoutes,
+} from "./modules/monitoring/monitoring.routes.js";
 import { academicRoutes } from "./modules/academic/academic.routes.js";
 import { roleRoutes } from "./modules/access/roles.routes.js";
 import { attendanceRoutes } from "./modules/attendance/attendance.routes.js";
@@ -73,6 +83,8 @@ export interface AppOptions {
   /** Extra routes (used by tests to exercise the pipeline). */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   extraRoutes?: RouteDef<any, any, any>[];
+  /** Record traffic and errors for the Monitoring page (default: on, except in tests). */
+  monitoring?: boolean;
 }
 
 export function createApp(
@@ -96,6 +108,14 @@ export function createApp(
     }),
   );
   app.use(requestId);
+  // Monitoring: counts every API call per school / app / section, and captures failures.
+  const recorder = new MonitoringRecorder(deps);
+  const monitoringOn = opts.monitoring ?? deps.env.NODE_ENV !== "test";
+  if (monitoringOn) {
+    recorder.start();
+    app.use(recorder.middleware());
+  }
+  app.locals.monitoring = recorder;
   app.use(express.json({ limit: "1mb" }));
   // Branding images arrive as the raw request body (no multipart parser needed).
   app.use(
@@ -251,6 +271,13 @@ export function createApp(
       }),
       ...platformTenantRoutes(svc.tenants, svc.entitlements),
       ...platformUserRoutes(svc.members),
+      ...platformUsageRoutes(new UsageService(deps)),
+      ...platformMonitoringRoutes(
+        new MonitoringService(deps, recorder),
+        new RequestLogService(deps, recorder),
+        new InsightsService(deps, recorder),
+      ),
+      ...telemetryRoutes({ recorder, tokens: svc.tokens, db: deps.db }),
       ...(opts.extraRoutes ?? []),
   ];
   // Simple mode: sub-users, roles, plans, subscriptions and billing are switched off (code kept).

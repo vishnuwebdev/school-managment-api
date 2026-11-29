@@ -1,0 +1,35 @@
+-- Request log (29 Nov 2026): one row per API call and per app crash report, so the Super Admin
+-- can see who did what, when, and why it failed (Monitoring › Logs). Successful calls are kept
+-- 14 days, failures 30 days. Plain types only (MariaDB-safe).
+CREATE TABLE `request_logs` (
+  `id` char(36) NOT NULL,
+  `at` datetime(3) NOT NULL,
+  `kind` enum('REQUEST','CRASH','NETWORK') NOT NULL DEFAULT 'REQUEST',
+  `tenant_id` char(36) NULL,
+  `user_id` char(36) NULL,
+  `actor` varchar(12) NOT NULL,
+  `app` varchar(16) NOT NULL,
+  `section` varchar(32) NULL,
+  `method` varchar(8) NOT NULL,
+  `route` varchar(200) NULL,
+  `path` varchar(500) NOT NULL,
+  `query` varchar(1000) NULL,
+  `status` int NULL,
+  `duration_ms` int NULL,
+  `request_id` varchar(64) NULL,
+  `ip` varchar(45) NULL,
+  `user_agent` varchar(300) NULL,
+  `app_version` varchar(40) NULL,
+  `error_code` varchar(64) NULL,
+  `error_message` varchar(1000) NULL,
+  `error_detail` text NULL,
+  `issue_id` char(40) NULL,
+  `body` json NULL,
+  PRIMARY KEY (`id`),
+  KEY `request_logs_at_idx` (`at`),
+  KEY `request_logs_tenant_idx` (`tenant_id`, `at`),
+  KEY `request_logs_user_idx` (`user_id`, `at`),
+  KEY `request_logs_status_idx` (`status`, `at`),
+  KEY `request_logs_request_idx` (`request_id`),
+  KEY `request_logs_issue_idx` (`issue_id`, `at`)
+);

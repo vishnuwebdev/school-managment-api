@@ -31,6 +31,7 @@ import type {
   RegistrationBody,
   UpdateBankAccountBody,
 } from './school-setup.schemas.js';
+import { assertStorageAvailable } from '../usage/usage.service.js';
 
 const KINDS: Record<
   BrandingKindValue,
@@ -113,6 +114,7 @@ export class SchoolSetupService {
         'This SVG contains scripts or external links and cannot be used. Export a plain SVG or use PNG.',
       );
 
+    await assertStorageAvailable(this.deps.db, tenantId, data.length);
     const fileId = uuidv7();
     const storageKey = `${tenantId}/${fileId}.${EXTENSION[mime]}`;
     await this.deps.storage.put(storageKey, data);
