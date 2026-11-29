@@ -38,7 +38,8 @@ export function classifySmtpError(err: unknown): MailError {
   };
   const detail = String(e.response ?? e.message ?? e.code ?? 'Unknown error').slice(0, 500);
   if (e.code === 'EAUTH') return new MailError('AUTH_FAILED', detail, false);
-  if (e.code === 'EENVELOPE') return new MailError('INVALID_ADDRESS', detail, false);
+  if (e.code === 'EENVELOPE' && !e.responseCode)
+    return new MailError('INVALID_ADDRESS', detail, false);
   if (['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS', 'ECONNREFUSED'].includes(e.code ?? ''))
     return new MailError('SERVER_UNREACHABLE', detail, true);
   if (e.responseCode && e.responseCode >= 500)
@@ -91,6 +92,9 @@ export class SmtpMailer implements Mailer {
         ignoreTLS: cfg.secure === 'none',
         auth: user ? { user, pass: password } : undefined,
         connectionTimeout: 15_000,
+        // A server that stops answering must not hold a worker for nodemailer's default 10 minutes.
+        greetingTimeout: 15_000,
+        socketTimeout: 30_000,
       });
       this.transports.set(key, t);
     }

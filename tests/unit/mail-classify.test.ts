@@ -19,6 +19,13 @@ describe('classifySmtpError', () => {
   it('temporary reject', () =>
     expect(c({ responseCode: 451 })).toEqual(['TEMPORARY_REJECT', true]));
   it('bad address', () => expect(c({ code: 'EENVELOPE' })).toEqual(['INVALID_ADDRESS', false]));
+  // nodemailer reports a refused RCPT as EENVELOPE with the server's 5xx reply.
+  it('refused at RCPT is a rejected recipient, not a bad address', () =>
+    expect(c({ code: 'EENVELOPE', responseCode: 550, response: '550 5.1.1 User unknown' })).toEqual(
+      ['RECIPIENT_REJECTED', false],
+    ));
+  it('a temporary RCPT refusal is retryable', () =>
+    expect(c({ code: 'EENVELOPE', responseCode: 452 })).toEqual(['TEMPORARY_REJECT', true]));
   it('anything else', () => expect(c(new Error('x'))).toEqual(['OTHER', true]));
   it('a MailError passes through', () => {
     const e = new MailError('MAIL_NOT_SET_UP', 'not configured', true);
