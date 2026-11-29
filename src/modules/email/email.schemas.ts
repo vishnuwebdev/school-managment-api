@@ -1,5 +1,8 @@
 import { z } from 'zod';
+import { EMAIL_STATUS } from '../../db/schema/index.js';
 import { SENDER_KINDS } from '../../infrastructure/mail/mailer.js';
+import { REASON_CODES } from '../../infrastructure/mail/smtp.js';
+import { PaginationQuery } from '../../shared/pagination.js';
 
 const Email = z.string().trim().toLowerCase().email().max(254);
 const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #1F4FD8');
@@ -39,3 +42,24 @@ export const MailSettingsBody = z.object({
 
 export const TestEmailBody = z.object({ to: Email, sender: SenderKind });
 export const TenantIdParams = z.object({ tenantId: z.string().uuid() });
+
+const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+
+/** Filters for the sent-email log. Dates are India dates (whole IST days). */
+export const MessagesQuery = PaginationQuery.extend({
+  status: z.enum(EMAIL_STATUS).optional(),
+  reason_code: z.enum(REASON_CODES).optional(),
+  sender: SenderKind.optional(),
+  template_key: z.string().max(60).optional(),
+  from: IsoDate.optional(),
+  to: IsoDate.optional(),
+});
+export type MessagesQuery = z.infer<typeof MessagesQuery>;
+export const PlatformMessagesQuery = MessagesQuery.extend({
+  tenant_id: z.string().uuid().optional(),
+});
+export const SummaryQuery = z.object({ from: IsoDate.optional(), to: IsoDate.optional() });
+export const PlatformSummaryQuery = SummaryQuery.extend({
+  tenant_id: z.string().uuid().optional(),
+});
+export const MessageIdParams = z.object({ id: z.string().uuid() });

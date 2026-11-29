@@ -2,14 +2,27 @@ import type { Request } from 'express';
 import { defineRoute } from '../../http/route.js';
 import { actorFrom, type Actor } from '../../platform/context.js';
 import { NotFoundError } from '../../shared/errors.js';
-import { MailSettingsBody, TenantIdParams, TestEmailBody } from './email.schemas.js';
+import {
+  MailSettingsBody,
+  MessageIdParams,
+  MessagesQuery,
+  PlatformMessagesQuery,
+  PlatformSummaryQuery,
+  SummaryQuery,
+  TenantIdParams,
+  TestEmailBody,
+} from './email.schemas.js';
 import type { EmailService } from './email.service.js';
 
 const T_PLATFORM = ['Platform · Email'];
+const T_SCHOOL = ['School · Email'];
 const SETTINGS = ['platform.email.settings.manage'];
+const PLATFORM_READ = ['platform.email.read'];
+const SCHOOL_READ = ['email.log.read'];
 
 export function emailRoutes(svc: EmailService) {
   const platformActor = (req: Request): Actor => ({ ...actorFrom(req.ctx), tenantId: null });
+  const school = (req: Request) => ({ tenantId: req.ctx.tenant!.tenantId });
 
   return [
     defineRoute({
@@ -43,6 +56,74 @@ export function emailRoutes(svc: EmailService) {
       body: TestEmailBody,
       handler: async ({ body }) => ({ data: await svc.sendTest(body.to, body.sender) }),
     }),
+    // ---- Sent-email log ------------------------------------------------------------------------
+    // Static paths before `/:id` so `summary` is not read as an id.
+    defineRoute({
+      method: 'get',
+      path: '/platform/email/messages/summary',
+      summary: 'Counts by status and failure reason (agency emails, or one school with tenant_id)',
+      tags: T_PLATFORM,
+      access: 'platform',
+      permissions: PLATFORM_READ,
+      query: PlatformSummaryQuery,
+      handler: async ({ query }) => ({
+        data: await svc.summary({ tenantId: query.tenant_id ?? null }, query),
+      }),
+    }),
+    defineRoute({
+      method: 'get',
+      path: '/platform/email/messages',
+      summary: 'Emails the agency sent (or one school’s with tenant_id), newest first',
+      tags: T_PLATFORM,
+      access: 'platform',
+      permissions: PLATFORM_READ,
+      query: PlatformMessagesQuery,
+      handler: async ({ query }) => svc.messages({ tenantId: query.tenant_id ?? null }, query),
+    }),
+    defineRoute({
+      method: 'get',
+      path: '/platform/email/messages/:id',
+      summary: 'One agency email, with its body when it was stored',
+      tags: T_PLATFORM,
+      access: 'platform',
+      permissions: PLATFORM_READ,
+      params: MessageIdParams,
+      query: PlatformSummaryQuery.pick({ tenant_id: true }),
+      handler: async ({ params, query }) => ({
+        data: await svc.message({ tenantId: query.tenant_id ?? null }, params.id),
+      }),
+    }),
+    defineRoute({
+      method: 'get',
+      path: '/email/messages/summary',
+      summary: 'This school’s email counts by status and failure reason',
+      tags: T_SCHOOL,
+      access: 'tenant',
+      permissions: SCHOOL_READ,
+      query: SummaryQuery,
+      handler: async ({ query, req }) => ({ data: await svc.summary(school(req), query) }),
+    }),
+    defineRoute({
+      method: 'get',
+      path: '/email/messages',
+      summary: 'Emails this school sent, newest first, with the reason when one was not sent',
+      tags: T_SCHOOL,
+      access: 'tenant',
+      permissions: SCHOOL_READ,
+      query: MessagesQuery,
+      handler: async ({ query, req }) => svc.messages(school(req), query),
+    }),
+    defineRoute({
+      method: 'get',
+      path: '/email/messages/:id',
+      summary: 'One email this school sent, with its body when it was stored',
+      tags: T_SCHOOL,
+      access: 'tenant',
+      permissions: SCHOOL_READ,
+      params: MessageIdParams,
+      handler: async ({ params, req }) => ({ data: await svc.message(school(req), params.id) }),
+    }),
+
     defineRoute({
       method: 'get',
       path: '/e/logo/:tenantId',

@@ -230,3 +230,50 @@ describe('logo for email headers', () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe('sent-email log', () => {
+  let a: { tenantId: string; email: string; api: Api };
+  let b: { tenantId: string; email: string; api: Api };
+  beforeAll(async () => {
+    const pa = await provision();
+    const pb = await provision();
+    a = { ...pa, api: (await h.acceptAndLogin(pa.email)).api };
+    b = { ...pb, api: (await h.acceptAndLogin(pb.email)).api };
+  });
+
+  it('a school sees only its own emails', async () => {
+    const listA = ok<Json[]>(await a.api.get('/email/messages'));
+    const inviteA = listA.find((m) => m.template_key === 'invitation');
+    expect(inviteA).toMatchObject({ to_email: a.email, status: 'SENT', tenant_id: a.tenantId });
+    expect(listA.every((m) => m.tenant_id === a.tenantId)).toBe(true);
+    const listB = ok<Json[]>(await b.api.get('/email/messages'));
+    expect(listB.some((m) => m.id === inviteA!.id)).toBe(false);
+    expect((await b.api.get(`/email/messages/${inviteA!.id}`)).status).toBe(404);
+    const one = ok(await a.api.get(`/email/messages/${inviteA!.id}`));
+    expect(one).toMatchObject({ body_stored: false, body_html: null });
+  });
+
+  it('the agency log shows agency emails, and one school on request', async () => {
+    const agency = ok<Json[]>(await root.get('/platform/email/messages?page_size=100'));
+    expect(agency.length).toBeGreaterThan(0);
+    expect(agency.every((m) => m.tenant_id === null)).toBe(true);
+    const forA = ok<Json[]>(await root.get(`/platform/email/messages?tenant_id=${a.tenantId}`));
+    expect(forA.some((m) => m.template_key === 'invitation' && m.to_email === a.email)).toBe(true);
+  });
+
+  it('filters by reason and status', async () => {
+    const limited = ok<Json[]>(await root.get('/platform/email/messages?reason_code=DAILY_LIMIT'));
+    expect(limited.length).toBeGreaterThan(0);
+    expect(limited.every((m) => m.reason_code === 'DAILY_LIMIT')).toBe(true);
+    const failed = ok<Json[]>(await root.get('/platform/email/messages?status=FAILED'));
+    expect(failed.every((m) => m.status === 'FAILED')).toBe(true);
+  });
+
+  it('summary counts by status and reason', async () => {
+    const s = ok(await root.get('/platform/email/messages/summary'));
+    expect(s.queued).toBeGreaterThan(0);
+    expect(s.by_reason.find((r: Json) => r.reason_code === 'DAILY_LIMIT').count).toBeGreaterThan(0);
+    const sa = ok(await a.api.get('/email/messages/summary'));
+    expect(sa).toMatchObject({ sent: 1, failed: 0, queued: 0, skipped: 0 });
+  });
+});

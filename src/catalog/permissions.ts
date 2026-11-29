@@ -270,6 +270,7 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   t('communication.read', 'View notices', 'communication'),
   t('communication.announcements.manage', 'Create and publish notices', 'communication'),
   t('communication.notices.post', 'Post notices to own classes (teacher app)', 'communication'),
+  t('email.log.read', 'View sent emails', 'email'),
   t('communication.messages.send', 'Send bulk messages', 'communication'),
 
   // ---- Portal and reports ------------------------------------------------------
