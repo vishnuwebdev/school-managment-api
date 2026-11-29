@@ -51,3 +51,27 @@ describe('renderEmail', () => {
     expect(html).not.toContain('url(x)');
   });
 });
+
+describe('renderEmail extras', () => {
+  const extras = {
+    pixelUrl: 'https://api.test/e/o/t.gif',
+    helpfulYesUrl: 'https://api.test/e/h/t?v=yes',
+    helpfulNoUrl: 'https://api.test/e/h/t?v=no',
+    askUrl: 'https://api.test/e/q/t',
+    unsubscribeUrl: 'https://api.test/e/u/t',
+  };
+  it('adds helpful votes, the question button, unsubscribe and the pixel', () => {
+    const { html, text } = renderEmail(DEFAULT_BRAND, fields, extras);
+    expect(html).toContain('Was this email helpful?');
+    expect(html).toContain('href="https://api.test/e/h/t?v=yes"');
+    expect(html).toContain('Ask us a question');
+    expect(html).toContain('Unsubscribe from these emails');
+    expect(html).toContain('<img src="https://api.test/e/o/t.gif" width="1"');
+    expect(text).toContain('Unsubscribe: https://api.test/e/u/t');
+  });
+  it('leaves them out when not given', () => {
+    const { html } = renderEmail(DEFAULT_BRAND, fields);
+    expect(html).not.toContain('Was this email helpful?');
+    expect(html).not.toContain('Unsubscribe');
+  });
+});

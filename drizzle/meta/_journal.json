@@ -393,6 +393,13 @@
       "when": 1794600000000,
       "tag": "0055_email",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "5",
+      "when": 1794700000000,
+      "tag": "0056_email_suite",
+      "breakpoints": true
     }
   ]
 }

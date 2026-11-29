@@ -47,7 +47,17 @@ const FONT = "font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;";
  * One branded layout for every email: 600 px, table-based, inline CSS, so it holds up in
  * Gmail, Outlook and phone mail apps. Every value is escaped here, so callers pass plain text.
  */
-export function renderEmail(brand: Brand, f: EmailFields, opts: { footerNote?: string } = {}) {
+/** Links added around the content: tracking pixel, helpful votes, questions, unsubscribe. */
+export interface EmailExtras {
+  footerNote?: string;
+  pixelUrl?: string;
+  helpfulYesUrl?: string;
+  helpfulNoUrl?: string;
+  askUrl?: string;
+  unsubscribeUrl?: string;
+}
+
+export function renderEmail(brand: Brand, f: EmailFields, opts: EmailExtras = {}) {
   const primary = hex(brand.primary, '#1F4FD8');
   const accent = hex(brand.accent, '#F5A524');
   const logoUrl = brand.logo_url ? safeUrl(brand.logo_url) : null;
@@ -89,6 +99,20 @@ ${f.facts
     ? `<tr><td align="center" style="padding:0 32px 28px;"><a href="${esc(button.url)}" style="display:inline-block;background:${primary};color:#ffffff;${FONT}font-size:16px;font-weight:700;text-decoration:none;padding:14px 32px;border-radius:999px;">${esc(button.label)} &rarr;</a></td></tr>`
     : '';
 
+  const pill = (url: string, label: string, bg: string, fg: string) =>
+    `<a href="${esc(url)}" style="display:inline-block;margin:4px;padding:9px 18px;border-radius:999px;background:${bg};color:${fg};${FONT}font-size:14px;font-weight:700;text-decoration:none;">${label}</a>`;
+  const ask = opts.askUrl && safeUrl(opts.askUrl);
+  const yes = opts.helpfulYesUrl && safeUrl(opts.helpfulYesUrl);
+  const no = opts.helpfulNoUrl && safeUrl(opts.helpfulNoUrl);
+  const engage =
+    ask || (yes && no)
+      ? `<tr><td style="padding:0 32px 28px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${tint(accent, 0.88)};border-radius:12px;"><tr><td align="center" style="padding:18px 16px;">
+${yes && no ? `<div style="${FONT}font-size:14px;font-weight:700;color:#344054;padding-bottom:6px;">Was this email helpful?</div>${pill(yes, '&#128077; Yes', '#ffffff', '#1E7B3C')}${pill(no, '&#128078; No', '#ffffff', '#B42318')}` : ''}
+${ask ? `<div style="${FONT}font-size:14px;color:#344054;padding:${yes && no ? '12px' : '0'} 0 6px;">Have a question? We reply to every message.</div>${pill(ask, 'Ask us a question &rarr;', primary, '#ffffff')}` : ''}
+</td></tr></table></td></tr>`
+      : '';
+  const unsub = opts.unsubscribeUrl && safeUrl(opts.unsubscribeUrl);
+  const pixel = opts.pixelUrl && safeUrl(opts.pixelUrl);
   const contact = [brand.phone, brand.email, brand.address]
     .filter(Boolean)
     .map(esc)
@@ -107,10 +131,11 @@ ${highlights}
 ${facts}
 ${cta}
 ${f.closing ? `<tr><td style="padding:0 32px 28px;${FONT}font-size:14px;line-height:21px;color:#475467;">${esc(f.closing)}</td></tr>` : ''}
+${engage}
 <tr><td style="background:#F9FAFB;border-top:1px solid #EEF0F3;padding:20px 32px;${FONT}font-size:12px;line-height:18px;color:#667085;">
-<strong style="color:#344054;">${esc(brand.name)}</strong>${contact ? `<br>${contact}` : ''}${opts.footerNote ? `<br>${esc(opts.footerNote)}` : ''}
+<strong style="color:#344054;">${esc(brand.name)}</strong>${contact ? `<br>${contact}` : ''}${opts.footerNote ? `<br>${esc(opts.footerNote)}` : ''}${unsub ? `<br><a href="${esc(unsub)}" style="color:#667085;">Unsubscribe from these emails</a>` : ''}
 </td></tr>
-</table></td></tr></table></body></html>`;
+</table></td></tr></table>${pixel ? `<img src="${esc(pixel)}" width="1" height="1" alt="" style="display:block;border:0;">` : ''}</body></html>`;
 
   const text = [
     f.headline,
@@ -125,6 +150,8 @@ ${f.closing ? `<tr><td style="padding:0 32px 28px;${FONT}font-size:14px;line-hei
     brand.name,
     ...[brand.phone, brand.email, brand.address].filter(Boolean),
     ...(opts.footerNote ? [opts.footerNote] : []),
+    ...(ask ? ['', `Have a question? ${ask}`] : []),
+    ...(unsub ? [`Unsubscribe: ${unsub}`] : []),
   ].join('\n');
 
   return { html, text };

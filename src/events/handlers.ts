@@ -10,6 +10,9 @@ import {
 } from '../db/schema/index.js';
 import { randomToken, sha256 } from '../shared/crypto.js';
 import { deliver } from '../modules/email/deliver.js';
+import { ACTION_EMAIL_HANDLERS } from '../modules/email/actions.js';
+import { MAILING_HANDLERS } from '../modules/email/mailings.js';
+import { buildFields, resolveTemplate } from '../modules/email/templates.js';
 
 const istDateTime = (d: Date) =>
   d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
@@ -58,18 +61,16 @@ const sendInvitation: EventHandler = {
       storeBody: false, // the body holds a one-time sign-in link
       sourceEventId: event.id,
       data: { token, link, first_name: row.firstName, tenant_name: row.tenantName, kind: row.kind },
-      fields: {
-        subject: `You're invited to ${where}`,
-        headline: `You're invited to ${where}`,
-        intro: `Hello ${row.firstName}, your account is ready. Accept the invitation to choose your password.`,
-        highlights: [
-          'Sign in with your email or mobile number',
-          `Link expires ${istDateTime(row.inv.expiresAt)} IST`,
-        ],
-        facts: [],
-        button: { label: 'Accept invitation', url: link },
-        closing: 'If you were not expecting this, you can ignore this email.',
-      },
+      fields: buildFields(
+        (await resolveTemplate(deps, row.inv.tenantId, 'invitation')).fields,
+        {
+          first_name: row.firstName,
+          school_name: where,
+          expires: `${istDateTime(row.inv.expiresAt)} IST`,
+        },
+        [],
+        link,
+      ),
     });
     if (sent.status !== 'SENT') return; // stays PENDING so it can be sent again
     await deps.db
@@ -109,17 +110,12 @@ const sendPasswordReset: EventHandler = {
       storeBody: false, // the body holds a one-time reset link
       sourceEventId: event.id,
       data: { token, link, first_name: row.firstName },
-      fields: {
-        subject: 'Reset your password',
-        headline: 'Reset your password',
-        intro: `Hello ${row.firstName}, we received a request to reset your password.`,
-        highlights: [
-          `Link expires ${istDateTime(row.reset.expiresAt)} IST`,
-          'If you did not ask for this, ignore this email: your password stays the same',
-        ],
-        facts: [],
-        button: { label: 'Reset password', url: link },
-      },
+      fields: buildFields(
+        (await resolveTemplate(deps, null, 'password_reset')).fields,
+        { first_name: row.firstName, expires: `${istDateTime(row.reset.expiresAt)} IST` },
+        [],
+        link,
+      ),
     });
     if (sent.status !== 'SENT') return;
     await deps.db
@@ -133,4 +129,6 @@ const sendPasswordReset: EventHandler = {
 export const HANDLERS: Record<string, EventHandler[]> = {
   'invitation.created': [sendInvitation],
   'password_reset.requested': [sendPasswordReset],
+  ...ACTION_EMAIL_HANDLERS,
+  ...MAILING_HANDLERS,
 };

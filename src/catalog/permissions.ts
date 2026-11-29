@@ -133,6 +133,7 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p('platform.subscriptions.manage', 'Change subscriptions', true),
   p('platform.email.settings.manage', 'Configure email (mail server and senders)', true),
   p('platform.email.read', 'View the agency email log'),
+  p('platform.email.manage', 'Manage agency email templates, subscribers, mailings and questions'),
   p('platform.entitlements.read', 'View school entitlements'),
   p('platform.entitlements.override', 'Override school entitlements', true),
   p('platform.catalog.read', 'View plans and features'),
@@ -271,6 +272,7 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   t('communication.announcements.manage', 'Create and publish notices', 'communication'),
   t('communication.notices.post', 'Post notices to own classes (teacher app)', 'communication'),
   t('email.log.read', 'View sent emails', 'email'),
+  t('email.manage', 'Manage email templates, subscribers, mailings and questions', 'email'),
   t('communication.messages.send', 'Send bulk messages', 'communication'),
 
   // ---- Portal and reports ------------------------------------------------------

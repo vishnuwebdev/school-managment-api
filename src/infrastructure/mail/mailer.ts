@@ -13,6 +13,7 @@ export interface MailMessage {
   /** `Name <email>`; drivers fall back to their default from-address. */
   from?: string;
   replyTo?: string;
+  headers?: Record<string, string>;
   /** Template id for providers that support templates, and for tests. */
   template: string;
   data: Record<string, unknown>;

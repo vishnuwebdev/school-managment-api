@@ -106,6 +106,7 @@ export class SmtpMailer implements Mailer {
         subject: m.subject,
         text: m.text,
         html: m.html,
+        headers: m.headers,
       });
       return { messageId: info.messageId ?? null };
     } catch (err) {
