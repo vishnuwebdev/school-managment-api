@@ -1,5 +1,7 @@
 import { AppError } from '../../shared/errors.js';
 export const notFoundHandler = (req, res) => {
+    res.locals.monitorCode = 'RESOURCE_NOT_FOUND';
+    res.locals.monitorMessage = `No route for ${req.method} ${req.path}`;
     res.status(404).json({
         error: {
             code: 'RESOURCE_NOT_FOUND',
@@ -13,7 +15,13 @@ export const notFoundHandler = (req, res) => {
 export function errorHandler(log) {
     return (err, req, res, _next) => {
         const requestId = req.ctx?.meta.requestId ?? null;
+        // What went wrong, for the Monitoring page (Super Admin only).
+        res.locals.monitorError = err;
         if (err instanceof AppError) {
+            res.locals.monitorCode = err.code;
+            res.locals.monitorMessage = err.message;
+            if (err.details != null)
+                res.locals.monitorDetails = err.details;
             if (err.status >= 500)
                 log.error({ err, requestId }, err.message);
             res.status(err.status).json({
@@ -30,6 +38,8 @@ export function errorHandler(log) {
         if (err && typeof err === 'object' && 'type' in err) {
             const type = err.type;
             if (type === 'entity.parse.failed') {
+                res.locals.monitorCode = 'VALIDATION_ERROR';
+                res.locals.monitorMessage = 'Malformed JSON body';
                 res.status(400).json({
                     error: {
                         code: 'VALIDATION_ERROR',
@@ -41,6 +51,8 @@ export function errorHandler(log) {
                 return;
             }
             if (type === 'entity.too.large') {
+                res.locals.monitorCode = 'VALIDATION_ERROR';
+                res.locals.monitorMessage = 'Request body is too large';
                 res.status(413).json({
                     error: {
                         code: 'VALIDATION_ERROR',
@@ -56,6 +68,7 @@ export function errorHandler(log) {
         // applied. Say so instead of a bare 500 (no data leaks: only the table name).
         const missing = missingTable(err);
         if (missing) {
+            res.locals.monitorCode = 'DATABASE_NOT_MIGRATED';
             log.error({ err, requestId }, `Missing table ${missing}: run npm run db:migrate`);
             res.status(503).json({
                 error: {
@@ -67,6 +80,7 @@ export function errorHandler(log) {
             });
             return;
         }
+        res.locals.monitorCode = 'INTERNAL_ERROR';
         log.error({ err, requestId }, 'Unhandled error');
         res.status(500).json({
             error: {

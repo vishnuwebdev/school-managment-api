@@ -1,7 +1,7 @@
 import { defineRoute } from '../../http/route.js';
 import { actorFrom } from '../../platform/context.js';
 import { AuthorizationError } from '../../shared/errors.js';
-import { AssignClassTeacherBody, AssignmentListQuery, ClassTeacherListQuery, CreateAssignmentBody, CreateAssignmentWithTeacherBody, CreateTeacherBody, EndAssignmentBody, IdParams, PortalAccessBody, PortalPasswordBody, PortalMobileBody, QualificationBody, QualificationParams, Reason, ResetPinBody, RevokePortalBody, SectionParams, ClassParams, ClassYearQuery, TeacherCommandBody, TeacherCommands, TeacherListQuery, UpdateQualificationBody, UpdateTeacherBody, } from './teachers.schemas.js';
+import { AssignClassTeacherBody, AssignmentListQuery, ClassTeacherListQuery, CreateAssignmentBody, CreateAssignmentsBody, CreateAssignmentWithTeacherBody, CreateTeacherBody, EndAssignmentBody, IdParams, PortalAccessBody, PortalPasswordBody, PortalMobileBody, QualificationBody, QualificationParams, Reason, ResetPinBody, RevokePortalBody, SectionParams, ClassParams, ClassYearQuery, TeacherCommandBody, TeacherCommands, TeacherListQuery, UpdateQualificationBody, UpdateTeacherBody, } from './teachers.schemas.js';
 import { COMMAND_PERMISSION, exportTeachersCsv } from './teachers.service.js';
 const tid = (req) => req.ctx.tenant.tenantId;
 const me = (req) => req.ctx.principal;
@@ -293,6 +293,21 @@ export function teacherRoutes(teachers, qualifications, assignments, classTeache
             status: 201,
             handler: async ({ params, body, req }) => ({
                 data: await assignments.create(tid(req), params.id, body, me(req), actorFrom(req.ctx)),
+            }),
+        }),
+        defineRoute({
+            method: 'post',
+            path: '/teachers/:id/assignments/bulk',
+            summary: 'Assign the teacher to several subject offerings at once (same rules as one). ' +
+                'All or nothing: if any offering is invalid or already assigned, none are saved.',
+            tags: TAG_A,
+            access: 'tenant',
+            permissions: ['teachers.assignments.manage'],
+            params: IdParams,
+            body: CreateAssignmentsBody,
+            status: 201,
+            handler: async ({ params, body, req }) => ({
+                data: await assignments.createMany(tid(req), params.id, body, me(req), actorFrom(req.ctx)),
             }),
         }),
         defineRoute({

@@ -4,6 +4,7 @@ import { uuidv7 } from 'uuidv7';
 import { files } from '../../db/schema/index.js';
 import { NotFoundError, ValidationError } from '../../shared/errors.js';
 import { EXTENSION, sniffFile, UNSAFE_SVG } from './file-validation.js';
+import { assertStorageAvailable } from '../usage/usage.service.js';
 /**
  * Upload plumbing shared by every feature that stores files (student photos and documents, and later
  * certificates). The bytes go to the storage driver first; the database row is written inside the
@@ -25,6 +26,7 @@ export class FileService {
             throw new ValidationError(`${o.label} must be one of: ${o.allowed.map((m) => EXTENSION[m].toUpperCase()).join(', ')}`);
         if (mime === 'image/svg+xml' && UNSAFE_SVG.test(data.toString('utf8')))
             throw new ValidationError('This SVG contains scripts or external links and cannot be used');
+        await assertStorageAvailable(this.deps.db, tenantId, data.length);
         const id = uuidv7();
         const key = `${tenantId}/${id}.${EXTENSION[mime]}`;
         await this.deps.storage.put(key, data);

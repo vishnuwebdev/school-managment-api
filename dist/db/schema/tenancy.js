@@ -1,4 +1,4 @@
-import { char, index, json, mysqlEnum, mysqlTable, text, tinyint, uniqueIndex, varchar, } from 'drizzle-orm/mysql-core';
+import { char, index, int, json, mysqlEnum, mysqlTable, text, tinyint, uniqueIndex, varchar, } from 'drizzle-orm/mysql-core';
 import { createdAt, dt, id, ref, updatedAt, version } from './_columns.js';
 import { SCHOOL_REQUEST_STATUS, TENANT_STATUS } from './enums.js';
 /** Tenant = School in V1. Profile lives here; configuration lives in tenant_settings. */
@@ -47,6 +47,10 @@ export const tenantSettings = mysqlTable('tenant_settings', {
     logoFileId: ref('logo_file_id'),
     bannerFileId: ref('banner_file_id'),
     documentHeaderFileId: ref('document_header_file_id'),
+    /** File storage cap in MB, enforced on upload. NULL = no limit (0051). */
+    storageLimitMb: int('storage_limit_mb'),
+    /** Estimated database size threshold in MB; flags the school on the Usage page. NULL = none. */
+    databaseLimitMb: int('database_limit_mb'),
     version: version(),
     updatedBy: ref('updated_by'),
     createdAt: createdAt(),

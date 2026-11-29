@@ -29,7 +29,12 @@ export function allRoutes() {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function mountRoutes(router, routes, pipeline) {
     for (const def of routes) {
-        const chain = [];
+        const chain = [
+            (req, _res, next) => {
+                req.ctx.meta.route = def.path;
+                next();
+            },
+        ];
         if (def.rateLimit === 'auth')
             chain.push(pipeline.authRateLimit);
         if (def.access !== 'public') {

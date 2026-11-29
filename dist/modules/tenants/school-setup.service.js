@@ -8,6 +8,7 @@ import { decryptSecret, encryptSecret, fingerprint } from '../../shared/crypto.j
 import { BusinessRuleError, ConflictError, NotFoundError, ValidationError, } from '../../shared/errors.js';
 import { EXTENSION, sniffFile, UNSAFE_SVG } from '../files/file-validation.js';
 import { presentProfileExtras, presentSettings } from './presenters.js';
+import { assertStorageAvailable } from '../usage/usage.service.js';
 const KINDS = {
     logo: { purpose: 'LOGO', column: 'logoFileId', maxBytes: 2 * 1024 * 1024, label: 'Logo' },
     banner: { purpose: 'BANNER', column: 'bannerFileId', maxBytes: 5 * 1024 * 1024, label: 'Banner' },
@@ -62,6 +63,7 @@ export class SchoolSetupService {
             throw new ValidationError('Use a PNG, JPEG, WebP or SVG image');
         if (mime === 'image/svg+xml' && UNSAFE_SVG.test(data.toString('utf8')))
             throw new ValidationError('This SVG contains scripts or external links and cannot be used. Export a plain SVG or use PNG.');
+        await assertStorageAvailable(this.deps.db, tenantId, data.length);
         const fileId = uuidv7();
         const storageKey = `${tenantId}/${fileId}.${EXTENSION[mime]}`;
         await this.deps.storage.put(storageKey, data);
