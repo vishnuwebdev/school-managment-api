@@ -1,7 +1,9 @@
-import { and, count, eq, inArray, max, sql, sum } from 'drizzle-orm';
+import { and, count, eq, inArray, is, max, sql, sum } from 'drizzle-orm';
+import { MySqlTable, getTableConfig } from 'drizzle-orm/mysql-core';
 import { z } from 'zod';
 import type { Deps } from '../../container.js';
 import type { Executor } from '../../db/client.js';
+import * as schema from '../../db/schema/index.js';
 import {
   auditLogs,
   files,
@@ -16,6 +18,34 @@ import { recordChange } from '../../platform/record.js';
 import { BusinessRuleError, NotFoundError } from '../../shared/errors.js';
 
 const MB = 1024 * 1024;
+
+/**
+ * Monitoring tables carry tenant_id but are the platform's own records (traffic, logs, errors),
+ * so they count as platform data, not school data. Also keeps the estimate fast: these grow large.
+ */
+const PLATFORM_TABLES = new Set([
+  'activity_hourly',
+  'activity_users_daily',
+  'request_logs',
+  'error_events',
+  'error_issue_daily',
+  'error_issues',
+  'system_heartbeats',
+  'system_events',
+  'system_outages',
+  'audit_logs',
+  'outbox_events',
+]);
+
+/** School tables: every table in the schema with a tenant_id column (from the code, not the database). */
+const SCHOOL_TABLES: string[] = (Object.values(schema) as unknown[])
+  .filter((v): v is MySqlTable => is(v, MySqlTable))
+  .map((t) => getTableConfig(t))
+  .filter((c) => c.columns.some((col) => col.name === 'tenant_id') && !PLATFORM_TABLES.has(c.name))
+  .map((c) => c.name);
+
+/** The database estimate gives up after this long; storage figures are still shown. */
+const DB_ESTIMATE_BUDGET_MS = 8_000;
 
 /** How uploads are grouped on the Usage page. */
 export const STORAGE_GROUPS = [
@@ -75,6 +105,8 @@ export interface UsageReport {
     /** Part of it held by school records (estimated); the rest is platform tables. */
     database_school_bytes: number;
   };
+  /** Set when the database estimate could not be worked out (too slow, or not allowed by the host). */
+  database_note: string | null;
   schools: SchoolUsage[];
 }
 
@@ -85,7 +117,9 @@ export interface UsageReport {
  */
 export class UsageService {
   private cached: { at: number; report: UsageReport } | null = null;
-  private static readonly TTL_MS = 60_000;
+  private building: Promise<UsageReport> | null = null;
+  /** Fresh for 10 minutes; older figures are shown at once while new ones are worked out. */
+  private static readonly TTL_MS = 10 * 60_000;
 
   constructor(private readonly deps: Deps) {}
 
@@ -95,11 +129,24 @@ export class UsageService {
 
   async report(refresh = false): Promise<UsageReport> {
     const now = this.deps.clock.now().getTime();
-    if (!refresh && this.cached && now - this.cached.at < UsageService.TTL_MS)
+    if (!refresh && this.cached) {
+      if (now - this.cached.at >= UsageService.TTL_MS) void this.rebuild().catch(() => undefined);
       return this.cached.report;
-    const report = await this.build();
-    this.cached = { at: now, report };
-    return report;
+    }
+    return this.rebuild();
+  }
+
+  /** One calculation at a time; callers during it share the result. */
+  private rebuild(): Promise<UsageReport> {
+    this.building ??= this.build()
+      .then((report) => {
+        this.cached = { at: this.deps.clock.now().getTime(), report };
+        return report;
+      })
+      .finally(() => {
+        this.building = null;
+      });
+    return this.building;
   }
 
   private async build(): Promise<UsageReport> {
@@ -140,7 +187,7 @@ export class UsageService {
         .select({ tenantId: auditLogs.tenantId, at: max(auditLogs.createdAt) })
         .from(auditLogs)
         .groupBy(auditLogs.tenantId),
-      this.databaseShares(),
+      this.databaseSharesWithin(DB_ESTIMATE_BUDGET_MS),
     ]);
 
     const byTenant = <T extends { tenantId: string | null }>(rows: T[]) => {
@@ -197,37 +244,73 @@ export class UsageService {
         database_bytes: db.totalBytes,
         database_school_bytes: Math.round(db.schoolBytes),
       },
+      database_note: db.note,
       schools: out,
     };
   }
 
-  /** Each table's size shared out by row counts per `tenant_id`. */
+  /** The estimate below, or empty figures with a note when it fails or takes too long. */
+  private async databaseSharesWithin(ms: number) {
+    const empty = (note: string) => ({
+      perTenant: new Map<string, { bytes: number; rows: number }>(),
+      totalBytes: 0,
+      schoolBytes: 0,
+      note,
+    });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        this.databaseShares().then((d) => ({ ...d, note: null as string | null })),
+        new Promise<ReturnType<typeof empty>>((resolve) => {
+          timer = setTimeout(
+            () =>
+              resolve(
+                empty(
+                  'The database size took too long to work out on this server. File storage is exact; try Refresh later.',
+                ),
+              ),
+            ms,
+          );
+        }),
+      ]);
+    } catch (err) {
+      this.deps.log.warn({ err }, 'Usage: database size estimate failed');
+      return empty('The database host did not allow reading table sizes. File storage is exact.');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Each school table's size shared out by row counts per `tenant_id`. One information_schema
+   * query (table sizes only), then row counts, four tables at a time.
+   */
   private async databaseShares() {
     const [tables] = (await this.db.execute(sql`
-      SELECT t.TABLE_NAME AS name,
-             COALESCE(t.DATA_LENGTH, 0) + COALESCE(t.INDEX_LENGTH, 0) AS bytes,
-             EXISTS (SELECT 1 FROM information_schema.COLUMNS c
-                     WHERE c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME
-                       AND c.COLUMN_NAME = 'tenant_id') AS scoped
-      FROM information_schema.TABLES t
-      WHERE t.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE'`)) as unknown as Rows<{
+      SELECT TABLE_NAME AS name, COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0) AS bytes, TABLE_ROWS AS est
+      FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`)) as unknown as Rows<{
       name: string;
       bytes: number | string;
-      scoped: number | string;
+      est: number | string | null;
     }>;
 
     const perTenant = new Map<string, { bytes: number; rows: number }>();
     let totalBytes = 0;
     let schoolBytes = 0;
+    const scoped = new Set(SCHOOL_TABLES);
+    const work: { name: string; size: number }[] = [];
     for (const t of tables) {
       const size = Number(t.bytes);
       totalBytes += size;
-      if (Number(t.scoped) !== 1) continue;
+      if (scoped.has(t.name) && size > 0) work.push({ name: t.name, size });
+    }
+    const countOne = async ({ name, size }: { name: string; size: number }) => {
       const [counts] = (await this.db.execute(
-        sql`SELECT tenant_id AS tenantId, COUNT(*) AS n FROM ${sql.identifier(t.name)} GROUP BY tenant_id`,
+        sql`SELECT tenant_id AS tenantId, COUNT(*) AS n FROM ${sql.identifier(name)} GROUP BY tenant_id`,
       )) as unknown as Rows<{ tenantId: string | null; n: number | string }>;
       const all = counts.reduce((n, c) => n + Number(c.n), 0);
-      if (all === 0) continue;
+      if (all === 0) return;
       for (const c of counts) {
         if (!c.tenantId) continue; // platform rows (e.g. system roles)
         const share = (Number(c.n) / all) * size;
@@ -237,7 +320,8 @@ export class UsageService {
         perTenant.set(c.tenantId, cur);
         schoolBytes += share;
       }
-    }
+    };
+    for (let i = 0; i < work.length; i += 4) await Promise.all(work.slice(i, i + 4).map(countOne));
     return { perTenant, totalBytes, schoolBytes };
   }
 
