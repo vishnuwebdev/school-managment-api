@@ -1,7 +1,8 @@
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { emailMailings, emailMessages } from '../../src/db/schema/index.js';
+import { emailMailings, emailMessages, notices } from '../../src/db/schema/index.js';
 import { emailTick } from '../../src/modules/email/mailings.js';
+import { applyBounce } from '../../src/modules/email/bounces.js';
 import { createHarness, uniq, type Api, type Harness } from '../helpers.js';
 
 /**
@@ -221,6 +222,31 @@ describe('action emails', () => {
     expect(html).not.toContain('Unsubscribe'); // service emails have no unsubscribe
   });
 
+  it('a notice scheduled for later is emailed when it appears, not before', async () => {
+    const later = new Date(Date.now() + 3 * DAY).toISOString();
+    const n = ok(
+      await api.post('/notices', {
+        title: 'Sports day',
+        summary: 'Next week',
+        body: 'x',
+        publish_at: later,
+      }),
+      201,
+    );
+    await h.drainOutbox();
+    expect((await rows(A.tenantId, 'notice_sent')).filter((r) => r.refId === n.id)).toHaveLength(0);
+    // Time passes: the notice is now visible and its held event is due.
+    const past = new Date(Date.now() - 60_000);
+    await h.deps.db
+      .update(notices)
+      .set({ publishAt: past, createdAt: new Date(past.getTime() - DAY) })
+      .where(eq(notices.id, n.id));
+    expect((await emailTick(h.deps)).notices).toBeGreaterThanOrEqual(1);
+    expect((await emailTick(h.deps)).notices).toBe(0); // done once
+    const sent = (await rows(A.tenantId, 'notice_sent')).filter((r) => r.refId === n.id);
+    expect(sent.find((r) => r.toEmail === mailA)?.status).toBe('SENT');
+  });
+
   it('turning a template off stops it', async () => {
     const t = ok<Json[]>(await api.get('/email/templates')).find((x) => x.key === 'notice_sent')!;
     ok(
@@ -399,6 +425,78 @@ describe('questions from emails', () => {
       to: 'friend@family.test',
       subject: 'Our reply to your question',
     });
+  });
+});
+
+describe('bounces', () => {
+  it('a bounce report marks that email FAILED with the receiving server’s reason', async () => {
+    ok(await api.post('/email/templates/payment_receipt/test', { to: 'gone@nowhere.test' }));
+    const [row] = await h.deps.db
+      .select()
+      .from(emailMessages)
+      .where(eq(emailMessages.toEmail, 'gone@nowhere.test'));
+    expect(row!.status).toBe('SENT');
+    // The memory mailer gives no Message-ID, so the match is by recipient (latest sent email).
+    const delayed = await applyBounce(h.deps, {
+      recipient: 'gone@nowhere.test',
+      originalMessageId: null,
+      status: '4.4.1',
+      action: 'delayed',
+      diagnostic: 'try later',
+    });
+    expect(delayed).toBe(false);
+    const done = await applyBounce(h.deps, {
+      recipient: 'gone@nowhere.test',
+      originalMessageId: null,
+      status: '5.1.1',
+      action: 'failed',
+      diagnostic: '550 User unknown',
+    });
+    expect(done).toBe(true);
+    const [after] = await h.deps.db
+      .select()
+      .from(emailMessages)
+      .where(eq(emailMessages.id, row!.id));
+    expect(after).toMatchObject({
+      status: 'FAILED',
+      reasonCode: 'RECIPIENT_REJECTED',
+      reasonDetail: 'Bounced (5.1.1): 550 User unknown',
+    });
+  });
+
+  it('the inbox settings round-trip and stay off until turned on', async () => {
+    const s = ok(await root.get('/platform/email/settings'));
+    expect(s.imap).toMatchObject({ enabled: false, port: 993 });
+    const saved = ok(
+      await root.put('/platform/email/settings', {
+        smtp: {
+          host: 'smtp.hostinger.com',
+          port: 465,
+          secure: 'ssl',
+          user: 'noreply@mc.in',
+          password: 'x',
+        },
+        senders: {},
+        brand: {
+          name: 'Manage Campus',
+          primary: '#1F4FD8',
+          accent: '#F5A524',
+          logo_url: 'https://mc.in/logo.png',
+        },
+        imap: { enabled: true, host: 'imap.hostinger.com', port: 993 },
+      }),
+    );
+    expect(saved.imap).toEqual({ enabled: true, host: 'imap.hostinger.com', port: 993 });
+    expect(saved.brand.logo_url).toBe('https://mc.in/logo.png');
+    // Off again, so the minute job in later tests never dials a real inbox.
+    ok(
+      await root.put('/platform/email/settings', {
+        ...saved,
+        senders: {},
+        smtp: { ...saved.smtp, password: null },
+        imap: { ...saved.imap, enabled: false },
+      }),
+    );
   });
 });
 

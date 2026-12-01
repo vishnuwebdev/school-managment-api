@@ -1,7 +1,8 @@
 import type { Request } from 'express';
 import { defineRoute } from '../../http/route.js';
 import { actorFrom, type Actor } from '../../platform/context.js';
-import { NotFoundError } from '../../shared/errors.js';
+import { BusinessRuleError, NotFoundError } from '../../shared/errors.js';
+import { checkBounces } from './bounces.js';
 import {
   MailSettingsBody,
   MessageIdParams,
@@ -55,6 +56,24 @@ export function emailRoutes(svc: EmailService) {
       permissions: SETTINGS,
       body: TestEmailBody,
       handler: async ({ body }) => ({ data: await svc.sendTest(body.to, body.sender) }),
+    }),
+    defineRoute({
+      method: 'post',
+      path: '/platform/email/bounces/check',
+      summary: 'Read bounce reports from the inbox now (also runs every 5 minutes)',
+      tags: T_PLATFORM,
+      access: 'platform',
+      permissions: SETTINGS,
+      handler: async () => {
+        try {
+          return { data: await checkBounces(svc.deps) };
+        } catch (err) {
+          throw new BusinessRuleError(
+            'OPERATION_NOT_ALLOWED',
+            `Could not read the inbox: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      },
     }),
     // ---- Sent-email log ------------------------------------------------------------------------
     // Static paths before `/:id` so `summary` is not read as an id.

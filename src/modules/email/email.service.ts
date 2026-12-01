@@ -65,7 +65,7 @@ function dateWhere(q: { from?: string; to?: string }): SQL[] {
 
 export class EmailService {
   readonly settings: MailSettingsStore;
-  constructor(private readonly deps: Deps) {
+  constructor(readonly deps: Deps) {
     this.settings = new MailSettingsStore(deps);
   }
 

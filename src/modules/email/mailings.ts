@@ -30,6 +30,8 @@ import { publishEvent } from '../../platform/outbox.js';
 import { BusinessRuleError, NotFoundError } from '../../shared/errors.js';
 import { offsetOf, pageOf, type PaginationQuery } from '../../shared/pagination.js';
 import { deliver, messageByToken, retryDue } from './deliver.js';
+import { sendDueNotices } from './actions.js';
+import { checkBounces } from './bounces.js';
 import { ownerKey } from './templates.js';
 
 export type Mailing = typeof emailMailings.$inferSelect;
@@ -665,11 +667,25 @@ export async function runDueMailings(deps: Deps) {
   return runs;
 }
 
+let lastBounceCheck = 0;
+
 /** The worker's once-a-minute job: retries waiting emails and starts scheduled mailings. */
 export async function emailTick(deps: Deps) {
   const retried = await retryDue(deps);
   const runs = await runDueMailings(deps);
-  return { retried, runs };
+  const notices = await sendDueNotices(deps);
+  let bounced = 0;
+  // Every 5 minutes: read bounce reports from the inbox (when turned on in Settings).
+  if (Date.now() - lastBounceCheck >= 5 * 60_000) {
+    lastBounceCheck = Date.now();
+    bounced = (
+      await checkBounces(deps).catch((err) => {
+        deps.log.warn({ err }, 'bounce check failed');
+        return { bounced: 0 };
+      })
+    ).bounced;
+  }
+  return { retried, runs, notices, bounced };
 }
 
 const sendMailing: EventHandler = {

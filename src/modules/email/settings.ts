@@ -47,8 +47,23 @@ interface Stored {
     password_enc: string | null;
   };
   senders: Partial<Record<SenderKind, StoredSender>>;
-  brand: Omit<Brand, 'logo_url'>;
+  brand: Omit<Brand, 'logo_url'> & { logo_url?: string | null };
+  /** Read bounce reports from the default login's inbox. */
+  imap?: ImapSettings;
 }
+
+export interface ImapSettings {
+  enabled: boolean;
+  host: string;
+  port: number;
+}
+
+/** Hostinger: smtp.hostinger.com ↔ imap.hostinger.com, port 993. */
+const defaultImap = (smtpHost: string): ImapSettings => ({
+  enabled: false,
+  host: smtpHost ? smtpHost.replace(/^smtp\./, 'imap.') : '',
+  port: 993,
+});
 
 export interface MailSettingsInput {
   smtp: {
@@ -71,7 +86,8 @@ export interface MailSettingsInput {
       }
     >
   >;
-  brand: Omit<Brand, 'logo_url'>;
+  brand: Omit<Brand, 'logo_url'> & { logo_url?: string | null };
+  imap?: ImapSettings;
 }
 
 /** What the API returns: passwords are never included, only whether one is saved. */
@@ -117,7 +133,8 @@ export function toPublic(s: Stored | null) {
         daily_limit: number | null;
       }
     >,
-    brand: { ...DEFAULT_BRAND, ...s?.brand, logo_url: null },
+    brand: { ...DEFAULT_BRAND, ...s?.brand, logo_url: s?.brand.logo_url ?? null },
+    imap: s?.imap ?? defaultImap(smtp.host),
   };
 }
 export type MailSettingsPublic = ReturnType<typeof toPublic>;
@@ -172,7 +189,8 @@ export class MailSettingsStore {
           ];
         }),
       ),
-      brand: input.brand,
+      brand: { ...input.brand, logo_url: input.brand.logo_url?.trim() || null },
+      imap: input.imap ?? old?.imap ?? defaultImap(input.smtp.host),
     };
     await this.deps.db.transaction(async (tx) => {
       await tx
@@ -218,7 +236,13 @@ export class MailSettingsStore {
   }
 
   async brand(): Promise<Brand> {
-    return { ...DEFAULT_BRAND, ...(await this.stored())?.brand, logo_url: null };
+    const b = (await this.stored())?.brand;
+    return { ...DEFAULT_BRAND, ...b, logo_url: b?.logo_url ?? null };
+  }
+
+  async imap(): Promise<ImapSettings> {
+    const s = await this.stored();
+    return s?.imap ?? defaultImap(s?.smtp.host ?? '');
   }
 
   /** From-address, reply-to and daily limit of one sender (empty when not set up). */

@@ -37,7 +37,30 @@ export const MailSettingsBody = z.object({
     phone: z.string().trim().max(40).default(''),
     email: z.union([Email, z.literal('')]).default(''),
     address: z.string().trim().max(300).default(''),
+    /** A public https link to the agency logo (PNG or JPG), shown in agency emails. */
+    logo_url: z
+      .union([
+        z
+          .string()
+          .trim()
+          .url()
+          .max(500)
+          .regex(/^https?:\/\//i),
+        z.literal(''),
+      ])
+      .nullish(),
   }),
+  imap: z
+    .object({
+      enabled: z.boolean(),
+      host: z.string().trim().max(253),
+      port: z.number().int().min(1).max(65535),
+    })
+    .refine((i) => !i.enabled || i.host.length > 0, {
+      message: 'Enter the IMAP host',
+      path: ['host'],
+    })
+    .optional(),
 });
 
 export const TestEmailBody = z.object({ to: Email, sender: SenderKind });

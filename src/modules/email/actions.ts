@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, gte, inArray, lte, notExists } from 'drizzle-orm';
 import type { Deps } from '../../container.js';
 import {
   academicClasses,
@@ -7,6 +7,7 @@ import {
   attendanceRecords,
   attendanceSessions,
   attendanceStatuses,
+  emailMessages,
   enrollments,
   examClasses,
   exams,
@@ -169,71 +170,108 @@ async function audienceOf(deps: Deps, tenantId: string, key: TemplateKey) {
   return tpl.enabled && tpl.audience !== 'OFF' ? tpl.audience : null;
 }
 
+/** Emails one notice to its audience; `event` keys the log rows (one email per address). */
+async function sendNotice(deps: Deps, event: OutboxRow, noticeId: string) {
+  const tenantId = event.tenantId!;
+  const audience = await audienceOf(deps, tenantId, 'notice_sent');
+  if (!audience) return;
+  const [n] = await deps.db
+    .select()
+    .from(notices)
+    .where(and(eq(notices.tenantId, tenantId), eq(notices.id, noticeId)));
+  if (!n || n.status !== 'ACTIVE') return;
+  // A notice scheduled for later is emailed by the minute job once it appears (sendDueNotices).
+  if (n.publishAt > deps.clock.now()) return;
+  const [year] = await deps.db
+    .select({ id: academicYears.id })
+    .from(academicYears)
+    .where(and(eq(academicYears.tenantId, tenantId), eq(academicYears.isCurrent, true)));
+  const where = [eq(enrollments.tenantId, tenantId), eq(enrollments.status, 'ACTIVE')];
+  if (year) where.push(eq(enrollments.academicYearId, year.id));
+  if (n.audience === 'CLASSES')
+    where.push(inArray(enrollments.classId, n.classIds?.length ? n.classIds : ['-']));
+  if (n.audience === 'SECTIONS')
+    where.push(inArray(enrollments.sectionId, n.sectionIds?.length ? n.sectionIds : ['-']));
+  const studentIds = (
+    await deps.db
+      .select({ s: enrollments.studentId })
+      .from(enrollments)
+      .where(and(...where))
+  ).map((r) => r.s);
+  const recipients = await guardiansOf(deps, tenantId, studentIds, audience === 'PRIMARY_GUARDIAN');
+  if (audience === 'GUARDIANS_AND_TEACHERS') {
+    const ts = await deps.db
+      .select()
+      .from(teachers)
+      .where(and(eq(teachers.tenantId, tenantId), eq(teachers.status, 'ACTIVE')));
+    recipients.push(
+      ...ts.map((t) => ({
+        email: t.email,
+        name: fullName(t),
+        type: 'TEACHER' as const,
+        id: t.id,
+        notifyEmail: true,
+      })),
+    );
+  }
+  const school = await schoolName(deps, tenantId);
+  await sendAction(
+    deps,
+    event,
+    'notice_sent',
+    recipients,
+    () => ({ school_name: school, notice_title: n.title, notice_summary: n.summary }),
+    () => [
+      { label: 'Category', value: n.category.charAt(0) + n.category.slice(1).toLowerCase() },
+      ...(n.eventDate ? [{ label: 'Date', value: fmtDate(n.eventDate) }] : []),
+      { label: 'From', value: n.postedByName },
+    ],
+    n.id,
+  );
+}
+
 const noticeSent: EventHandler = {
   name: 'email.action.notice_sent',
   async handle(event, deps) {
-    const tenantId = event.tenantId!;
-    const audience = await audienceOf(deps, tenantId, 'notice_sent');
-    if (!audience) return;
-    const [n] = await deps.db
-      .select()
-      .from(notices)
-      .where(and(eq(notices.tenantId, tenantId), eq(notices.id, String(event.payload.notice_id))));
-    if (!n || n.status !== 'ACTIVE') return;
-    // shortcut: a notice scheduled for later is emailed when it is created, not when it appears; send at publish time if that matters.
-    const [year] = await deps.db
-      .select({ id: academicYears.id })
-      .from(academicYears)
-      .where(and(eq(academicYears.tenantId, tenantId), eq(academicYears.isCurrent, true)));
-    const where = [eq(enrollments.tenantId, tenantId), eq(enrollments.status, 'ACTIVE')];
-    if (year) where.push(eq(enrollments.academicYearId, year.id));
-    if (n.audience === 'CLASSES')
-      where.push(inArray(enrollments.classId, n.classIds?.length ? n.classIds : ['-']));
-    if (n.audience === 'SECTIONS')
-      where.push(inArray(enrollments.sectionId, n.sectionIds?.length ? n.sectionIds : ['-']));
-    const studentIds = (
-      await deps.db
-        .select({ s: enrollments.studentId })
-        .from(enrollments)
-        .where(and(...where))
-    ).map((r) => r.s);
-    const recipients = await guardiansOf(
-      deps,
-      tenantId,
-      studentIds,
-      audience === 'PRIMARY_GUARDIAN',
-    );
-    if (audience === 'GUARDIANS_AND_TEACHERS') {
-      const ts = await deps.db
-        .select()
-        .from(teachers)
-        .where(and(eq(teachers.tenantId, tenantId), eq(teachers.status, 'ACTIVE')));
-      recipients.push(
-        ...ts.map((t) => ({
-          email: t.email,
-          name: fullName(t),
-          type: 'TEACHER' as const,
-          id: t.id,
-          notifyEmail: true,
-        })),
-      );
-    }
-    const school = await schoolName(deps, tenantId);
-    await sendAction(
-      deps,
-      event,
-      'notice_sent',
-      recipients,
-      () => ({ school_name: school, notice_title: n.title, notice_summary: n.summary }),
-      () => [
-        { label: 'Category', value: n.category.charAt(0) + n.category.slice(1).toLowerCase() },
-        ...(n.eventDate ? [{ label: 'Date', value: fmtDate(n.eventDate) }] : []),
-        { label: 'From', value: n.postedByName },
-      ],
-      n.id,
-    );
+    await sendNotice(deps, event, String(event.payload.notice_id));
   },
 };
+
+/**
+ * Notices scheduled for later: emailed once they appear (checked every minute, for a day after
+ * their time). A notice that already has email rows is done.
+ */
+export async function sendDueNotices(deps: Deps) {
+  const now = deps.clock.now();
+  const due = await deps.db
+    .select({ id: notices.id, tenantId: notices.tenantId })
+    .from(notices)
+    .where(
+      and(
+        eq(notices.status, 'ACTIVE'),
+        lte(notices.publishAt, now),
+        gte(notices.publishAt, new Date(now.getTime() - 86_400_000)),
+        // created before its publish time = it was scheduled
+        lte(notices.createdAt, notices.publishAt),
+        notExists(
+          deps.db
+            .select({ x: emailMessages.id })
+            .from(emailMessages)
+            .where(
+              and(
+                eq(emailMessages.refId, notices.id),
+                eq(emailMessages.templateKey, 'notice_sent'),
+              ),
+            ),
+        ),
+      ),
+    );
+  for (const n of due) {
+    // The notice id stands in for the event id, so a second run updates rather than duplicates.
+    await sendNotice(deps, { id: n.id, tenantId: n.tenantId } as OutboxRow, n.id);
+  }
+  return due.length;
+}
 
 const feeInvoice: EventHandler = {
   name: 'email.action.fee_invoice',
