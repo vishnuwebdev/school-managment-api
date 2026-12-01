@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Deps } from '../../container.js';
 import { emailTemplates, type TemplateFields } from '../../db/schema/index.js';
 import type { SenderKind } from '../../infrastructure/mail/mailer.js';
@@ -12,11 +12,14 @@ export const AUDIENCES = {
   PRIMARY_GUARDIAN: 'Primary guardian only',
   GUARDIANS_AND_TEACHERS: 'Guardians and teachers',
   USER: 'The person concerned',
+  SCHOOL_CONTACT: 'The school’s contact email',
   OFF: 'Off (no email)',
 } as const;
 export type Audience = keyof typeof AUDIENCES;
 
 export interface TemplateDef {
+  /** Who sends it: the agency (to schools), a school (to parents/staff), or both. */
+  owner: 'AGENCY' | 'SCHOOL' | 'BOTH';
   name: string;
   description: string;
   sender: SenderKind;
@@ -34,6 +37,7 @@ const GUARDIAN_AUDIENCES: Audience[] = ['ALL_GUARDIANS', 'PRIMARY_GUARDIAN', 'OF
 /** The emails the system sends when something happens. Words are editable; facts come from data. */
 export const TEMPLATE_DEFS = {
   notice_sent: {
+    owner: 'SCHOOL',
     name: 'Notice sent',
     description: 'When the school sends a notice',
     sender: 'INFO',
@@ -58,6 +62,7 @@ export const TEMPLATE_DEFS = {
     ],
   },
   fee_invoice: {
+    owner: 'SCHOOL',
     name: 'Fee invoice raised',
     description: 'When a fee invoice is issued for a student',
     sender: 'REMINDER',
@@ -100,6 +105,7 @@ export const TEMPLATE_DEFS = {
     ],
   },
   payment_receipt: {
+    owner: 'SCHOOL',
     name: 'Payment receipt',
     description: 'When a fee payment is recorded and a receipt issued',
     sender: 'NOREPLY',
@@ -134,6 +140,7 @@ export const TEMPLATE_DEFS = {
     ],
   },
   student_absent: {
+    owner: 'SCHOOL',
     name: 'Student absent',
     description: 'When a student is marked absent in the daily register',
     sender: 'REMINDER',
@@ -162,6 +169,7 @@ export const TEMPLATE_DEFS = {
     ],
   },
   exam_results: {
+    owner: 'SCHOOL',
     name: 'Exam results published',
     description: 'When an exam’s results are published',
     sender: 'INFO',
@@ -189,6 +197,7 @@ export const TEMPLATE_DEFS = {
     ],
   },
   invitation: {
+    owner: 'BOTH',
     name: 'Invitation',
     description: 'When someone is invited to sign in',
     sender: 'NOREPLY',
@@ -212,6 +221,7 @@ export const TEMPLATE_DEFS = {
     sampleFacts: [],
   },
   password_reset: {
+    owner: 'AGENCY',
     name: 'Password reset',
     description: 'When someone asks to reset their password',
     sender: 'NOREPLY',
@@ -231,11 +241,111 @@ export const TEMPLATE_DEFS = {
     sample: { first_name: 'Asha', expires: '29 Nov 2026, 10:30 PM IST' },
     sampleFacts: [],
   },
+  platform_fee_invoice: {
+    owner: 'AGENCY',
+    name: 'Platform fee invoice',
+    description: 'When the agency raises a school’s platform fee invoice',
+    sender: 'REMINDER',
+    audiences: ['SCHOOL_CONTACT', 'OFF'],
+    defaultAudience: 'SCHOOL_CONTACT',
+    placeholders: ['school_name', 'invoice_number', 'amount', 'due_date', 'description'],
+    defaults: {
+      subject: 'Platform fee invoice {{invoice_number}} · {{school_name}}',
+      headline: 'Your platform fee invoice is ready',
+      intro: '{{description}} for {{school_name}} is due on {{due_date}}.',
+      highlights: [
+        'Amount due: {{amount}}',
+        'Pay by bank transfer or cheque before {{due_date}}',
+        'The invoice PDF is in Platform payments in your admin panel',
+      ],
+    },
+    sample: {
+      school_name: 'Green Valley School',
+      invoice_number: 'INV-2026-00012',
+      amount: '₹60,000',
+      due_date: '15 Dec 2026',
+      description: 'Platform fee 2026-27',
+    },
+    sampleFacts: [
+      { label: 'Invoice', value: 'INV-2026-00012' },
+      { label: 'Amount due', value: '₹60,000', chip: 'warn' },
+      { label: 'Due date', value: '15 Dec 2026' },
+    ],
+  },
+  platform_fee_receipt: {
+    owner: 'AGENCY',
+    name: 'Platform fee payment received',
+    description: 'When the agency records a school’s platform fee payment',
+    sender: 'NOREPLY',
+    audiences: ['SCHOOL_CONTACT', 'OFF'],
+    defaultAudience: 'SCHOOL_CONTACT',
+    placeholders: ['school_name', 'receipt_number', 'amount', 'paid_on', 'balance'],
+    defaults: {
+      subject: 'Payment received · receipt {{receipt_number}}',
+      headline: 'Thank you, we received {{amount}}',
+      intro: 'Your platform fee payment for {{school_name}} is recorded.',
+      highlights: [
+        'Receipt number {{receipt_number}}',
+        'Still to pay: {{balance}}',
+        'Receipts are in Platform payments in your admin panel',
+      ],
+    },
+    sample: {
+      school_name: 'Green Valley School',
+      receipt_number: 'RCPT-2026-00007',
+      amount: '₹30,000',
+      paid_on: '30 Nov 2026',
+      balance: '₹30,000',
+    },
+    sampleFacts: [
+      { label: 'Receipt', value: 'RCPT-2026-00007' },
+      { label: 'Amount paid', value: '₹30,000', chip: 'good' },
+      { label: 'Paid on', value: '30 Nov 2026' },
+    ],
+  },
+  platform_fee_reminder: {
+    owner: 'AGENCY',
+    name: 'Platform fee reminder',
+    description:
+      'Three days before a platform fee instalment is due, and weekly while it is overdue',
+    sender: 'REMINDER',
+    audiences: ['SCHOOL_CONTACT', 'OFF'],
+    defaultAudience: 'SCHOOL_CONTACT',
+    placeholders: ['school_name', 'invoice_number', 'amount', 'due_date', 'status'],
+    defaults: {
+      subject: 'Reminder: platform fee {{status}} · {{school_name}}',
+      headline: 'Your platform fee is {{status}}',
+      intro: '{{amount}} on invoice {{invoice_number}} is {{status}} (due {{due_date}}).',
+      highlights: [
+        'Pay by bank transfer or cheque',
+        'Already paid? Reply with the reference and we will update it',
+      ],
+    },
+    sample: {
+      school_name: 'Green Valley School',
+      invoice_number: 'INV-2026-00012',
+      amount: '₹30,000',
+      due_date: '15 Dec 2026',
+      status: 'due soon',
+    },
+    sampleFacts: [
+      { label: 'Invoice', value: 'INV-2026-00012' },
+      { label: 'Amount', value: '₹30,000', chip: 'warn' },
+      { label: 'Due date', value: '15 Dec 2026' },
+    ],
+  },
 } satisfies Record<string, TemplateDef>;
 
 export type TemplateKey = keyof typeof TEMPLATE_DEFS;
 export const TEMPLATE_KEYS = Object.keys(TEMPLATE_DEFS) as TemplateKey[];
 export const isTemplateKey = (k: string): k is TemplateKey => k in TEMPLATE_DEFS;
+
+/** The templates an owner manages: the agency's to schools, or a school's to parents and staff. */
+export const keysFor = (tenantId: string | null): TemplateKey[] =>
+  TEMPLATE_KEYS.filter((k) => {
+    const o = (TEMPLATE_DEFS[k] as TemplateDef).owner;
+    return o === 'BOTH' || o === (tenantId ? 'SCHOOL' : 'AGENCY');
+  });
 
 /** '' = the agency; otherwise the school id. */
 export const ownerKey = (tenantId: string | null) => tenantId ?? '';
@@ -245,36 +355,32 @@ export interface ResolvedTemplate {
   enabled: boolean;
   audience: Audience;
   fields: TemplateFields;
-  /** Where the words come from: this owner's edit, the agency's edit, or the built-in default. */
-  source: 'OWN' | 'AGENCY' | 'DEFAULT';
+  /** Where the words come from: this owner's edit or the built-in default. */
+  source: 'OWN' | 'DEFAULT';
 }
 
-/** The school's edit, else the agency's edit, else the built-in words. */
+/** The owner's own edit, else the built-in words. */
 export async function resolveTemplates(
   deps: Pick<Deps, 'db'>,
   tenantId: string | null,
 ): Promise<Record<TemplateKey, ResolvedTemplate>> {
-  const keys = [...new Set(['', ownerKey(tenantId)])];
   const rows = await deps.db
     .select()
     .from(emailTemplates)
-    .where(inArray(emailTemplates.tenantKey, keys));
+    .where(eq(emailTemplates.tenantKey, ownerKey(tenantId)));
   const out = {} as Record<TemplateKey, ResolvedTemplate>;
   for (const key of TEMPLATE_KEYS) {
     const def: TemplateDef = TEMPLATE_DEFS[key];
-    const own = rows.find((r) => r.templateKey === key && r.tenantKey === ownerKey(tenantId));
-    const agency = tenantId
-      ? rows.find((r) => r.templateKey === key && r.tenantKey === '')
-      : undefined;
-    const row = own ?? agency;
+    // Each owner's switch, audience and words are its own: the agency never changes a school's.
+    const own = rows.find((r) => r.templateKey === key);
     out[key] = {
       key,
-      enabled: row?.enabled ?? true,
-      audience: (row && def.audiences.includes(row.audience as Audience)
-        ? row.audience
+      enabled: own?.enabled ?? true,
+      audience: (own && def.audiences.includes(own.audience as Audience)
+        ? own.audience
         : def.defaultAudience) as Audience,
-      fields: row?.fields ?? def.defaults,
-      source: own ? 'OWN' : agency ? 'AGENCY' : 'DEFAULT',
+      fields: own?.fields ?? def.defaults,
+      source: own ? 'OWN' : 'DEFAULT',
     };
   }
   return out;

@@ -11,8 +11,9 @@ import type { Actor } from '../../platform/context.js';
 import { NotFoundError } from '../../shared/errors.js';
 import { addDays } from '../../shared/time.js';
 import { deliver, messageByToken } from './deliver.js';
+import { MailSettingsStore } from './settings.js';
 import { REASON_LABELS } from './email.service.js';
-import { TEMPLATE_DEFS, isTemplateKey, ownerKey } from './templates.js';
+import { TEMPLATE_DEFS, isTemplateKey, keysFor, ownerKey, resolveTemplates } from './templates.js';
 
 const m = emailMessages;
 const ownerWhere = (tenantId: string | null): SQL =>
@@ -165,7 +166,9 @@ export async function emailMetrics(deps: Deps, tenantId: string | null, days: nu
         hasButton: n(g.hasButton) > 0,
       };
       const enough = sent >= MIN_SENT_FOR_SCORE;
-      const hints = enough ? HINT_RULES.filter((h) => h.test(rates)).map((h) => h.text) : [];
+      const hints: string[] = enough
+        ? HINT_RULES.filter((h) => h.test(rates)).map((h) => h.text)
+        : [];
       const key = g.mailingId ? 'mailing' : g.templateKey;
       const actedLabel = key === 'mailing' && !rates.hasButton ? null : (ACTED_LABEL[key] ?? null);
       return {
@@ -232,8 +235,62 @@ export async function emailMetrics(deps: Deps, tenantId: string | null, days: nu
     .from(emailQueries)
     .where(and(eq(emailQueries.tenantKey, ownerKey(tenantId)), eq(emailQueries.status, 'OPEN')));
 
+  // Every email type the owner has, even before anything was sent, so the table is never empty.
+  const resolved = await resolveTemplates(deps, tenantId);
+  for (const k of keysFor(tenantId)) {
+    if (templates.some((t) => !t.mailing_id && t.template_key === k)) continue;
+    const on = resolved[k].enabled && resolved[k].audience !== 'OFF';
+    templates.push({
+      key: k,
+      template_key: k,
+      mailing_id: null,
+      name: TEMPLATE_DEFS[k].name,
+      sent: 0,
+      failed: 0,
+      open_rate: null,
+      click_rate: null,
+      acted_label: ACTED_LABEL[k] ?? null,
+      acted_rate: null,
+      helpful_rate: null,
+      votes: 0,
+      unsubscribes: 0,
+      health: on ? 'NOT_ENOUGH_DATA' : 'OFF',
+      hints: [
+        on
+          ? 'Nothing sent in this period yet.'
+          : 'Turned off: this email is not sent. Turn it on in Templates.',
+      ],
+    });
+  }
+
+  // The "Get started" checklist.
+  const tk = ownerKey(tenantId);
+  const [[subs], [mails], [nextRun], cfg] = await Promise.all([
+    deps.db
+      .select({ n: count() })
+      .from(emailSubscribers)
+      .where(and(eq(emailSubscribers.tenantKey, tk), eq(emailSubscribers.status, 'SUBSCRIBED'))),
+    deps.db.select({ n: count() }).from(emailMailings).where(eq(emailMailings.tenantKey, tk)),
+    deps.db
+      .select({ at: sql<Date | null>`MIN(${emailMailings.nextRunAt})` })
+      .from(emailMailings)
+      .where(and(eq(emailMailings.tenantKey, tk), eq(emailMailings.status, 'ACTIVE'))),
+    new MailSettingsStore(deps).loadSmtpConfig(),
+  ]);
+  const ownKeys = keysFor(tenantId);
+  const setup = {
+    mail_ready: deps.env.MAIL_DRIVER !== 'smtp' || cfg !== null,
+    templates_on: ownKeys.filter((k) => resolved[k].enabled && resolved[k].audience !== 'OFF')
+      .length,
+    templates_total: ownKeys.length,
+    subscribers: subs?.n ?? 0,
+    mailings: mails?.n ?? 0,
+    next_mailing_at: nextRun?.at ?? null,
+  };
+
   return {
     days,
+    setup,
     totals: {
       ...t,
       delivery_rate: pct(t.sent, t.sent + t.failed),

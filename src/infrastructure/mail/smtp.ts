@@ -78,7 +78,11 @@ export class SmtpMailer implements Mailer {
   async send(m: MailMessage): Promise<{ messageId: string | null }> {
     const cfg = await this.loadConfig();
     if (!cfg)
-      throw new MailError('MAIL_NOT_SET_UP', 'Email is not set up yet (Settings → Email)', true);
+      throw new MailError(
+        'MAIL_NOT_SET_UP',
+        'Email sending is not set up yet by the platform administrator',
+        true,
+      );
     const sender = cfg.senders[m.sender ?? 'NOREPLY'];
     const user = sender?.user || cfg.user;
     const password = sender?.user ? (sender.password ?? '') : cfg.password;

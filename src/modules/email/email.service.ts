@@ -16,7 +16,7 @@ export const REASON_LABELS: Record<ReasonCode, string> = {
   EMAIL_OFF: 'Guardian has email notifications turned off',
   UNSUBSCRIBED: 'Unsubscribed from mailings',
   INVALID_ADDRESS: 'The email address is not valid',
-  MAIL_NOT_SET_UP: 'Email isn’t set up yet (Settings → Email)',
+  MAIL_NOT_SET_UP: 'Email sending is not set up yet by the platform administrator',
   AUTH_FAILED: 'Mail server rejected the login: check the password',
   SERVER_UNREACHABLE: 'Couldn’t reach the mail server',
   RECIPIENT_REJECTED: 'Receiving server refused this address',
@@ -42,6 +42,13 @@ export function presentMessage(r: EmailMessageRow, withBody = false) {
     reason_detail: r.reasonDetail,
     attempts: r.attempts,
     sent_at: r.sentAt,
+    first_opened_at: r.firstOpenedAt,
+    open_count: r.openCount,
+    first_clicked_at: r.firstClickedAt,
+    click_count: r.clickCount,
+    helpful: r.helpful,
+    helpful_comment: r.helpfulComment,
+    tracked: r.tokenHash !== null,
     ...(withBody ? { body_stored: r.bodyHtml !== null, body_html: r.bodyHtml } : {}),
   };
 }

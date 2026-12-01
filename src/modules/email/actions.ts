@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, lte, notExists } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lte, notExists } from 'drizzle-orm';
 import type { Deps } from '../../container.js';
 import {
   academicClasses,
@@ -7,6 +7,7 @@ import {
   attendanceRecords,
   attendanceSessions,
   attendanceStatuses,
+  billingInstalments,
   emailMessages,
   enrollments,
   examClasses,
@@ -17,6 +18,8 @@ import {
   notices,
   studentGuardians,
   students,
+  subscriptionInvoices,
+  subscriptionPayments,
   teachers,
   tenants,
 } from '../../db/schema/index.js';
@@ -507,6 +510,185 @@ const examResults: EventHandler = {
   },
 };
 
+// ---- Agency → school: platform fee ---------------------------------------------------------
+
+const minor = (n: number, currency = 'INR') => fmtMoney(n / 100, currency);
+
+/** Sends an agency email to a school's contact address (agency brand, agency log). */
+async function sendToSchool(
+  deps: Deps,
+  key: 'platform_fee_invoice' | 'platform_fee_receipt' | 'platform_fee_reminder',
+  tenantId: string,
+  sourceKey: string,
+  refId: string,
+  vars: Record<string, string>,
+  facts: EmailFact[],
+) {
+  const tpl = await resolveTemplate(deps, null, key);
+  if (!tpl.enabled || tpl.audience === 'OFF') return null;
+  const [t] = await deps.db
+    .select({ name: tenants.name, email: tenants.contactEmail })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId));
+  if (!t) return null;
+  return deliver(deps, {
+    tenantId: null,
+    templateKey: key,
+    sender: TEMPLATE_DEFS[key].sender,
+    to: t.email,
+    toName: t.name,
+    recipientType: 'SCHOOL',
+    recipientId: tenantId,
+    refId,
+    sourceEventId: sourceKey,
+    storeBody: true,
+    fields: buildFields(tpl.fields, { school_name: t.name, ...vars }, facts),
+  });
+}
+
+/** The next unpaid instalment of an invoice (or the whole invoice when it has none). */
+async function nextDue(deps: Deps, inv: typeof subscriptionInvoices.$inferSelect) {
+  const parts = await deps.db
+    .select()
+    .from(billingInstalments)
+    .where(eq(billingInstalments.invoiceId, inv.id))
+    .orderBy(asc(billingInstalments.seq));
+  let running = 0;
+  for (const p of parts) {
+    running += p.amountMinor;
+    if (running > inv.paidMinor) return { amount: running - inv.paidMinor, due: p.dueDate };
+  }
+  return { amount: inv.totalMinor - inv.paidMinor, due: inv.dueAt.toISOString().slice(0, 10) };
+}
+
+const platformFeeInvoice: EventHandler = {
+  name: 'email.action.platform_fee_invoice',
+  async handle(event, deps) {
+    const [inv] = await deps.db
+      .select()
+      .from(subscriptionInvoices)
+      .where(eq(subscriptionInvoices.id, String(event.payload.invoice_id)));
+    if (!inv || inv.status !== 'OPEN') return;
+    const due = await nextDue(deps, inv);
+    await sendToSchool(
+      deps,
+      'platform_fee_invoice',
+      inv.tenantId,
+      event.id,
+      inv.id,
+      {
+        invoice_number: inv.invoiceNumber,
+        amount: minor(inv.totalMinor - inv.paidMinor, inv.currency),
+        due_date: fmtDate(due.due),
+        description: inv.description,
+      },
+      [
+        { label: 'Invoice', value: inv.invoiceNumber },
+        { label: 'For', value: inv.description },
+        {
+          label: 'Amount due',
+          value: minor(inv.totalMinor - inv.paidMinor, inv.currency),
+          chip: 'warn',
+        },
+        { label: 'First due date', value: fmtDate(due.due) },
+      ],
+    );
+  },
+};
+
+const platformFeeReceipt: EventHandler = {
+  name: 'email.action.platform_fee_receipt',
+  async handle(event, deps) {
+    const [row] = await deps.db
+      .select({ p: subscriptionPayments, inv: subscriptionInvoices })
+      .from(subscriptionPayments)
+      .innerJoin(subscriptionInvoices, eq(subscriptionInvoices.id, subscriptionPayments.invoiceId))
+      .where(eq(subscriptionPayments.id, String(event.payload.payment_id)));
+    if (!row || row.p.status !== 'RECEIVED') return;
+    const { p, inv } = row;
+    const balance = minor(Math.max(0, inv.totalMinor - inv.paidMinor), inv.currency);
+    await sendToSchool(
+      deps,
+      'platform_fee_receipt',
+      inv.tenantId,
+      event.id,
+      p.id,
+      {
+        receipt_number: p.receiptNumber,
+        amount: minor(p.amountMinor, p.currency),
+        paid_on: fmtDate(p.receivedAt),
+        balance,
+      },
+      [
+        { label: 'Receipt', value: p.receiptNumber },
+        { label: 'Amount paid', value: minor(p.amountMinor, p.currency), chip: 'good' },
+        { label: 'Paid on', value: fmtDate(p.receivedAt) },
+        {
+          label: 'Still to pay',
+          value: balance,
+          chip: inv.totalMinor - inv.paidMinor > 0 ? 'warn' : 'good',
+        },
+      ],
+    );
+  },
+};
+
+/**
+ * Platform fee reminders: once when an instalment is due within 3 days, then weekly while it is
+ * overdue. Runs from the minute job; a reminder sent in the last 6 days means "not yet".
+ */
+export async function sendFeeReminders(deps: Deps) {
+  const now = deps.clock.now();
+  const today = new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+  const soon = new Date(now.getTime() + 330 * 60_000 + 3 * 86_400_000).toISOString().slice(0, 10);
+  const open = await deps.db
+    .select()
+    .from(subscriptionInvoices)
+    .where(eq(subscriptionInvoices.status, 'OPEN'));
+  let sent = 0;
+  for (const inv of open) {
+    const due = await nextDue(deps, inv);
+    if (due.amount <= 0 || due.due > soon) continue;
+    const [recent] = await deps.db
+      .select({ id: emailMessages.id })
+      .from(emailMessages)
+      .where(
+        and(
+          eq(emailMessages.refId, inv.id),
+          eq(emailMessages.templateKey, 'platform_fee_reminder'),
+          gte(emailMessages.createdAt, new Date(now.getTime() - 6 * 86_400_000)),
+        ),
+      )
+      .limit(1);
+    if (recent) continue;
+    const status = due.due < today ? 'overdue' : 'due soon';
+    const r = await sendToSchool(
+      deps,
+      'platform_fee_reminder',
+      inv.tenantId,
+      `${inv.id.slice(0, 26)}${today.replace(/-/g, '')}`,
+      inv.id,
+      {
+        invoice_number: inv.invoiceNumber,
+        amount: minor(due.amount, inv.currency),
+        due_date: fmtDate(due.due),
+        status,
+      },
+      [
+        { label: 'Invoice', value: inv.invoiceNumber },
+        {
+          label: 'Amount',
+          value: minor(due.amount, inv.currency),
+          chip: status === 'overdue' ? 'bad' : 'warn',
+        },
+        { label: 'Due date', value: fmtDate(due.due) },
+      ],
+    );
+    if (r) sent++;
+  }
+  return sent;
+}
+
 /** event_type → action-email handler (merged into events/handlers.ts HANDLERS). */
 export const ACTION_EMAIL_HANDLERS: Record<string, EventHandler[]> = {
   'notice.created': [noticeSent],
@@ -514,4 +696,6 @@ export const ACTION_EMAIL_HANDLERS: Record<string, EventHandler[]> = {
   'receipt.issued': [paymentReceipt],
   'attendance.session_finalized': [studentAbsent],
   'exam.published': [examResults],
+  'billing.invoice_issued': [platformFeeInvoice],
+  'billing.payment_recorded': [platformFeeReceipt],
 };

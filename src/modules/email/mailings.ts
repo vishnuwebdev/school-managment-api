@@ -19,8 +19,12 @@ import {
   emailMessages,
   emailSubscribers,
   guardians,
+  memberships,
+  roleAssignments,
+  roles,
   teachers,
   tenants,
+  users,
 } from '../../db/schema/index.js';
 import type { EventHandler } from '../../events/handlers.js';
 import type { SenderKind } from '../../infrastructure/mail/mailer.js';
@@ -30,7 +34,7 @@ import { publishEvent } from '../../platform/outbox.js';
 import { BusinessRuleError, NotFoundError } from '../../shared/errors.js';
 import { offsetOf, pageOf, type PaginationQuery } from '../../shared/pagination.js';
 import { deliver, messageByToken, retryDue } from './deliver.js';
-import { sendDueNotices } from './actions.js';
+import { sendDueNotices, sendFeeReminders } from './actions.js';
 import { checkBounces } from './bounces.js';
 import { ownerKey } from './templates.js';
 
@@ -144,22 +148,55 @@ export async function subscriberCandidates(
   const s = search ? `%${search.replace(/[%_\\]/g, '\\$&')}%` : null;
   let people: { id: string; name: string; email: string; detail: string }[] = [];
   if (source === 'SCHOOL') {
-    const rows = await deps.db
+    // Active schools: their contact email, and each School Admin's sign-in email.
+    const schools = await deps.db
       .select()
       .from(tenants)
       .where(
         and(
-          isNotNull(tenants.contactEmail),
+          eq(tenants.status, 'ACTIVE'),
           s ? or(like(tenants.name, s), like(tenants.contactEmail, s)) : undefined,
         ),
       )
       .limit(500);
-    people = rows.map((t) => ({
-      id: t.id,
-      name: t.name,
-      email: t.contactEmail!,
-      detail: t.city ?? '',
-    }));
+    const admins = schools.length
+      ? await deps.db
+          .select({
+            tenantId: memberships.tenantId,
+            email: users.email,
+            first: users.firstName,
+            last: users.lastName,
+          })
+          .from(roleAssignments)
+          .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
+          .innerJoin(memberships, eq(memberships.id, roleAssignments.membershipId))
+          .innerJoin(users, eq(users.id, memberships.userId))
+          .where(
+            and(
+              eq(roles.code, 'SCHOOL_ADMIN'),
+              eq(roleAssignments.status, 'ACTIVE'),
+              eq(memberships.status, 'ACTIVE'),
+              isNotNull(users.email),
+              inArray(
+                memberships.tenantId,
+                schools.map((t) => t.id),
+              ),
+            ),
+          )
+      : [];
+    people = schools.flatMap((t) => [
+      ...(t.contactEmail
+        ? [{ id: t.id, name: t.name, email: t.contactEmail, detail: 'School contact email' }]
+        : []),
+      ...admins
+        .filter((a) => a.tenantId === t.id && a.email !== t.contactEmail)
+        .map((a) => ({
+          id: t.id,
+          name: `${[a.first, a.last].filter(Boolean).join(' ')} (${t.name})`,
+          email: a.email!,
+          detail: 'School Admin',
+        })),
+    ]);
   } else if (tenantId && source === 'GUARDIAN') {
     const rows = await deps.db
       .select()
@@ -668,12 +705,19 @@ export async function runDueMailings(deps: Deps) {
 }
 
 let lastBounceCheck = 0;
+let lastReminderCheck = 0;
 
 /** The worker's once-a-minute job: retries waiting emails and starts scheduled mailings. */
 export async function emailTick(deps: Deps) {
   const retried = await retryDue(deps);
   const runs = await runDueMailings(deps);
   const notices = await sendDueNotices(deps);
+  let reminders = 0;
+  // Hourly: platform fee reminders (each invoice at most once in 6 days).
+  if (Date.now() - lastReminderCheck >= 60 * 60_000) {
+    lastReminderCheck = Date.now();
+    reminders = await sendFeeReminders(deps);
+  }
   let bounced = 0;
   // Every 5 minutes: read bounce reports from the inbox (when turned on in Settings).
   if (Date.now() - lastBounceCheck >= 5 * 60_000) {
@@ -685,7 +729,7 @@ export async function emailTick(deps: Deps) {
       })
     ).bounced;
   }
-  return { retried, runs, notices, bounced };
+  return { retried, runs, notices, reminders, bounced };
 }
 
 const sendMailing: EventHandler = {

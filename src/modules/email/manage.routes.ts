@@ -7,7 +7,8 @@ import { defineRoute } from '../../http/route.js';
 import { actorFrom, type Actor } from '../../platform/context.js';
 import { NotFoundError } from '../../shared/errors.js';
 import { PaginationQuery } from '../../shared/pagination.js';
-import { deliver } from './deliver.js';
+import { brandFor, deliver } from './deliver.js';
+import { MailSettingsStore } from './settings.js';
 import { emailMetrics, answerQuery, closeQuery, listQueries } from './insights.js';
 import {
   activateMailing,
@@ -25,8 +26,8 @@ import {
 import {
   AUDIENCES,
   TEMPLATE_DEFS,
-  TEMPLATE_KEYS,
   buildFields,
+  keysFor,
   isTemplateKey,
   resetTemplate,
   resolveTemplates,
@@ -52,7 +53,7 @@ const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
 const MailingBody = z
   .object({
     name: z.string().trim().min(1).max(150),
-    sender: z.enum(SENDER_KINDS),
+    sender: z.enum(['SUBSCRIPTION', 'MARKETING', 'INFO', 'REMINDER']),
     fields: Fields.extend({ button_url: z.string().trim().url().max(500).nullish() }),
     mode: z.enum(['MANUAL', 'AUTO']),
     frequency: z.enum(MAILING_FREQUENCY).nullish(),
@@ -122,8 +123,9 @@ export function emailManageRoutes(deps: Deps) {
   ];
 
   return areas.flatMap((a) => {
-    const key = (k: string): TemplateKey => {
-      if (!isTemplateKey(k)) throw new NotFoundError('Template');
+    const key = (k: string, req: Request): TemplateKey => {
+      if (!isTemplateKey(k) || !keysFor(a.owner(req)).includes(k))
+        throw new NotFoundError('Template');
       return k;
     };
     return [
@@ -142,10 +144,50 @@ export function emailManageRoutes(deps: Deps) {
             .int()
             .refine((d) => [7, 30, 90].includes(d))
             .default(30),
+          /** Platform only: one school's numbers (read-only support view). */
+          tenant_id: z.string().uuid().optional(),
         }),
         handler: async ({ query, req }) => ({
-          data: await emailMetrics(deps, a.owner(req), query.days),
+          data: await emailMetrics(
+            deps,
+            a.access === 'platform' ? (query.tenant_id ?? null) : a.owner(req),
+            query.days,
+          ),
         }),
+      }),
+
+      // ---- Status: is sending set up, which addresses send, the brand on emails -------------------
+      defineRoute({
+        method: 'get',
+        path: `${a.prefix}/status`,
+        summary:
+          'Whether email sending is set up, the sender addresses and the brand used on emails',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.read,
+        handler: async ({ req }) => {
+          const store = new MailSettingsStore(deps);
+          const cfg = await store.loadSmtpConfig();
+          const pub = await store.get();
+          const ready = deps.env.MAIL_DRIVER !== 'smtp' || cfg !== null;
+          return {
+            data: {
+              ready,
+              driver: deps.env.MAIL_DRIVER,
+              message: !ready
+                ? 'Email sending is not set up yet by the platform administrator. Emails wait and go out once it is.'
+                : deps.env.MAIL_DRIVER === 'console'
+                  ? 'Development mode: emails are written to the server log, not delivered.'
+                  : null,
+              senders: SENDER_KINDS.map((k) => ({
+                kind: k,
+                email: pub.senders[k].email || cfg?.user || null,
+                name: pub.senders[k].name || null,
+              })),
+              brand: await brandFor(deps, a.owner(req)),
+            },
+          };
+        },
       }),
 
       // ---- Templates ---------------------------------------------------------------------------
@@ -157,8 +199,20 @@ export function emailManageRoutes(deps: Deps) {
         access: a.access,
         permissions: a.read,
         handler: async ({ req }) => {
-          const all = await resolveTemplates(deps, a.owner(req));
-          return { data: TEMPLATE_KEYS.map((k) => presentTemplate(k, all[k])) };
+          const owner = a.owner(req);
+          const all = await resolveTemplates(deps, owner);
+          // Notices exist only while the parent app (communication) is on for the school.
+          const features = req.ctx.tenant?.entitlements.features ?? [];
+          return {
+            data: keysFor(owner).map((k) => ({
+              ...presentTemplate(k, all[k]),
+              available: !(owner && k === 'notice_sent' && !features.includes('communication')),
+              unavailable_reason:
+                owner && k === 'notice_sent' && !features.includes('communication')
+                  ? 'Notices can be sent only while the Parent app is on for this school'
+                  : null,
+            })),
+          };
         },
       }),
       defineRoute({
@@ -171,7 +225,7 @@ export function emailManageRoutes(deps: Deps) {
         params: KeyParams,
         body: z.object({ enabled: z.boolean(), audience: z.string().max(40), fields: Fields }),
         handler: async ({ params, body, req }) => {
-          const k = key(params.key);
+          const k = key(params.key, req);
           await saveTemplate(deps, a.owner(req), k, body, a.actor(req));
           return { data: presentTemplate(k, (await resolveTemplates(deps, a.owner(req)))[k]) };
         },
@@ -185,7 +239,7 @@ export function emailManageRoutes(deps: Deps) {
         permissions: a.manage,
         params: KeyParams,
         handler: async ({ params, req }) => {
-          const k = key(params.key);
+          const k = key(params.key, req);
           await resetTemplate(deps, a.owner(req), k, a.actor(req));
           return { data: presentTemplate(k, (await resolveTemplates(deps, a.owner(req)))[k]) };
         },
@@ -200,7 +254,7 @@ export function emailManageRoutes(deps: Deps) {
         params: KeyParams,
         body: z.object({ to: Email, fields: Fields.optional() }),
         handler: async ({ params, body, req }) => {
-          const k = key(params.key);
+          const k = key(params.key, req);
           const def: TemplateDef = TEMPLATE_DEFS[k];
           const t = (await resolveTemplates(deps, a.owner(req)))[k];
           const row = await deliver(deps, {
@@ -348,6 +402,49 @@ export function emailManageRoutes(deps: Deps) {
         handler: async ({ params, req }) => ({
           data: await requestSend(deps, a.owner(req), params.id, a.actor(req)),
         }),
+      }),
+      defineRoute({
+        method: 'post',
+        path: `${a.prefix}/mailings/:id/test`,
+        summary: 'Send this mailing to one address to check it (not counted as a run)',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.manage,
+        params: IdParams,
+        body: z.object({ to: Email }),
+        handler: async ({ params, body, req }) => {
+          const m = (await listMailings(deps, a.owner(req))).find((x) => x.id === params.id);
+          if (!m) throw new NotFoundError('Mailing');
+          const f = m.fields;
+          const row = await deliver(deps, {
+            tenantId: a.owner(req),
+            templateKey: 'test',
+            sender: m.sender,
+            to: body.to,
+            recipientType: 'OTHER',
+            storeBody: true,
+            unsubscribe: true,
+            fields: {
+              subject: `[Test] ${f.subject}`,
+              headline: f.headline,
+              intro: f.intro,
+              highlights: f.highlights,
+              facts: [],
+              button:
+                f.button_url && f.button_label
+                  ? { label: f.button_label, url: f.button_url }
+                  : undefined,
+              closing: f.closing ?? undefined,
+            },
+          });
+          return {
+            data: {
+              status: row.status,
+              reason_code: row.reasonCode,
+              reason_detail: row.reasonDetail,
+            },
+          };
+        },
       }),
       defineRoute({
         method: 'post',

@@ -190,7 +190,8 @@ async function sendRow(
 ): Promise<EmailMessageRow> {
   const now = deps.clock.now();
   const attempts = row.attempts + 1;
-  const canRetry = row.bodyHtml !== null && attempts < MAX_ATTEMPTS;
+  // A test send reports its result at once instead of waiting for a retry.
+  const canRetry = row.bodyHtml !== null && attempts < MAX_ATTEMPTS && row.templateKey !== 'test';
   const settings = new MailSettingsStore(deps);
   const sender = await settings.sender(row.sender);
 

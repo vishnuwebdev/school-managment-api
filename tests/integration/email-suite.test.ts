@@ -2,7 +2,10 @@ import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { emailMailings, emailMessages, notices } from '../../src/db/schema/index.js';
 import { emailTick } from '../../src/modules/email/mailings.js';
+import { sendFeeReminders } from '../../src/modules/email/actions.js';
 import { applyBounce } from '../../src/modules/email/bounces.js';
+import { deliver } from '../../src/modules/email/deliver.js';
+import { tenants } from '../../src/db/schema/index.js';
 import { createHarness, uniq, type Api, type Harness } from '../helpers.js';
 
 /**
@@ -140,7 +143,7 @@ describe('templates', () => {
     expect(JSON.stringify(res.body)).toContain('{{amount}}');
   });
 
-  it('a school edit is its own; the agency edit is the default for schools that did not edit', async () => {
+  it('each owner has its own templates and switches; the agency never changes a school’s', async () => {
     const fields = {
       subject: 'News: {{notice_title}}',
       headline: '{{notice_title}}',
@@ -154,31 +157,34 @@ describe('templates', () => {
         fields,
       }),
     );
-    ok(
-      await root.put('/platform/email/templates/exam_results', {
-        enabled: true,
-        audience: 'PRIMARY_GUARDIAN',
-        fields: {
-          subject: 'Agency: {{exam_name}}',
-          headline: 'Results',
-          intro: 'x',
-          highlights: [],
-        },
-      }),
-    );
     const mine = ok<Json[]>(await api.get('/email/templates'));
     expect(mine.find((t) => t.key === 'notice_sent')).toMatchObject({
       source: 'OWN',
       fields: { subject: 'News: {{notice_title}}' },
     });
-    expect(mine.find((t) => t.key === 'exam_results')).toMatchObject({
-      source: 'AGENCY',
-      audience: 'PRIMARY_GUARDIAN',
-    });
+    expect(mine.map((t) => t.key)).not.toContain('platform_fee_invoice');
     const other = ok<Json[]>(await B.admin.api.get('/email/templates'));
     expect(other.find((t) => t.key === 'notice_sent')!.source).toBe('DEFAULT');
-    const reset = ok(await root.delete('/platform/email/templates/exam_results'));
-    expect(reset.source).toBe('DEFAULT');
+    // The agency manages its own emails to schools, not the schools' emails.
+    const agency = ok<Json[]>(await root.get('/platform/email/templates'));
+    expect(agency.map((t) => t.key).sort()).toEqual(
+      [
+        'invitation',
+        'password_reset',
+        'platform_fee_invoice',
+        'platform_fee_receipt',
+        'platform_fee_reminder',
+      ].sort(),
+    );
+    expect(
+      (
+        await root.put('/platform/email/templates/notice_sent', {
+          enabled: false,
+          audience: 'OFF',
+          fields,
+        })
+      ).status,
+    ).toBe(404);
   });
 
   it('sends a test of a template with example values', async () => {
@@ -428,6 +434,135 @@ describe('questions from emails', () => {
   });
 });
 
+describe('agency emails to schools', () => {
+  it('a platform fee invoice and its payment are emailed to the school, from the agency', async () => {
+    const contact = `${uniq('office')}@school.test`;
+    await h.deps.db
+      .update(tenants)
+      .set({ contactEmail: contact })
+      .where(eq(tenants.id, A.tenantId));
+    const fee = ok(
+      await root.post(`/platform/tenants/${A.tenantId}/school-payments`, {
+        session: '2026-27',
+        amount_minor: 60_000_00,
+        instalments: [
+          { amount_minor: 30_000_00, due_on: inDays(2) },
+          { amount_minor: 30_000_00, due_on: inDays(120) },
+        ],
+      }),
+      201,
+    );
+    await h.drainOutbox();
+    const inv = (await rows(null, 'platform_fee_invoice')).find((r) => r.toEmail === contact)!;
+    expect(inv).toMatchObject({
+      status: 'SENT',
+      tenantId: null,
+      sender: 'REMINDER',
+      recipientType: 'SCHOOL',
+    });
+    expect(h.mailer.sent.find((m) => m.to === contact)!.html).toContain('₹60,000');
+
+    // Due in 2 days → one reminder, not twice.
+    expect(await sendFeeReminders(h.deps)).toBeGreaterThanOrEqual(1);
+    expect(
+      (await rows(null, 'platform_fee_reminder')).filter((r) => r.toEmail === contact),
+    ).toHaveLength(1);
+    await sendFeeReminders(h.deps);
+    expect(
+      (await rows(null, 'platform_fee_reminder')).filter((r) => r.toEmail === contact),
+    ).toHaveLength(1);
+
+    ok(
+      await root.post(`/platform/school-payments/fees/${fee.invoice_id}/payments`, {
+        amount_minor: 30_000_00,
+        method: 'UPI',
+        reference: 'UPI-1',
+        received_on: daysAgo(0),
+      }),
+      201,
+    );
+    await h.drainOutbox();
+    const rc = (await rows(null, 'platform_fee_receipt')).find((r) => r.toEmail === contact)!;
+    expect(rc.status).toBe('SENT');
+    expect(h.mailer.sent.at(-1)!.html).toContain('Still to pay');
+    // The agency log has them; the school's does not.
+    const agencyLog = ok<Json[]>(await root.get('/platform/email/messages?page_size=100'));
+    expect(agencyLog.some((m) => m.template_key === 'platform_fee_receipt')).toBe(true);
+    expect(
+      ok<Json[]>(await api.get('/email/messages?page_size=100')).some((m) =>
+        m.template_key.startsWith('platform_fee'),
+      ),
+    ).toBe(false);
+  });
+
+  it('the agency picks active schools: contact email and School Admins', async () => {
+    const c = ok<Json[]>(await root.get('/platform/email/subscribers/candidates?source=SCHOOL'));
+    expect(
+      c.some((x) => x.detail === 'School Admin' && x.email === A.adminEmail.toLowerCase()),
+    ).toBe(true);
+  });
+});
+
+describe('status, log detail and the overview for a new school', () => {
+  it('a school sees whether sending is set up, its sender addresses and its brand', async () => {
+    const s = ok(await B.admin.api.get('/email/status'));
+    expect(s).toMatchObject({ ready: true, driver: 'memory' });
+    expect(s.senders.map((x: Json) => x.kind)).toEqual([
+      'NOREPLY',
+      'SUBSCRIPTION',
+      'MARKETING',
+      'INFO',
+      'REMINDER',
+    ]);
+    expect(s.brand.name).toMatch(/^School /);
+  });
+
+  it('a school that never sent anything still gets a full overview with a checklist', async () => {
+    const m = ok(await B.admin.api.get('/email/metrics?days=30'));
+    expect(m.setup).toMatchObject({
+      mail_ready: true,
+      templates_on: 6,
+      templates_total: 6,
+      subscribers: 0,
+      mailings: 0,
+    });
+    expect(m.templates.map((t: Json) => t.template_key)).toEqual(
+      expect.arrayContaining([
+        'notice_sent',
+        'fee_invoice',
+        'payment_receipt',
+        'student_absent',
+        'exam_results',
+      ]),
+    );
+    expect(m.templates.every((t: Json) => t.health === 'NOT_ENOUGH_DATA')).toBe(true);
+  });
+
+  it('the log shows whether each email was opened, clicked and rated', async () => {
+    const list = ok<Json[]>(await api.get('/email/messages?page_size=100'));
+    const opened = list.find((x) => x.to_email === mailA && x.first_opened_at);
+    expect(opened).toMatchObject({ open_count: 1, click_count: 1, helpful: 'NO', tracked: true });
+  });
+
+  it('a mailing can be test-sent to one address without a run', async () => {
+    const m = ok<Json[]>(await api.get('/email/mailings')).find(
+      (x) => x.name === 'Monthly newsletter',
+    )!;
+    const r = ok(await api.post(`/email/mailings/${m.id}/test`, { to: 'me@school.test' }));
+    expect(r.status).toBe('SENT');
+    expect(h.mailer.sent.at(-1)!.subject).toBe('[Test] November news');
+    const after = ok<Json[]>(await api.get('/email/mailings')).find((x) => x.id === m.id)!;
+    expect(after.runs).toBe(m.runs);
+  });
+
+  it('the platform can look at one school’s numbers', async () => {
+    const m = ok(await root.get(`/platform/email/metrics?days=30&tenant_id=${A.tenantId}`));
+    expect(m.templates.some((t: Json) => t.template_key === 'notice_sent' && t.sent > 0)).toBe(
+      true,
+    );
+  });
+});
+
 describe('bounces', () => {
   it('a bounce report marks that email FAILED with the receiving server’s reason', async () => {
     ok(await api.post('/email/templates/payment_receipt/test', { to: 'gone@nowhere.test' }));
@@ -509,7 +644,15 @@ describe('retries', () => {
     const before = h.mailer.sent.length;
     let row!: Json;
     try {
-      ok(await api.post('/email/templates/payment_receipt/test', { to: 'retry@school.test' }));
+      await deliver(h.deps, {
+        tenantId: A.tenantId,
+        templateKey: 'payment_receipt',
+        sender: 'NOREPLY',
+        to: 'retry@school.test',
+        recipientType: 'OTHER',
+        storeBody: true,
+        fields: { subject: 'Receipt', headline: 'Thanks', intro: 'x', highlights: [], facts: [] },
+      });
       row = (
         await h.deps.db
           .select()
