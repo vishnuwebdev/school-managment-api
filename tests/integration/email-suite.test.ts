@@ -357,6 +357,7 @@ describe('subscribers, mailings and unsubscribe', () => {
     const token = tokenFor(mailA);
     const ask = await h.http.get(`/api/v1/e/u/${token}`);
     expect(ask.text).toContain('Unsubscribe?');
+    expect(ask.text).toMatch(/\.head\{background:#[0-9a-fA-F]{6};color:#(ffffff|101828);/); // readable on the brand colour
     let subs = (await api.get('/email/subscribers?status=UNSUBSCRIBED')).body;
     expect(subs.data).toHaveLength(0); // a link scanner opening the page does not unsubscribe
     const done = await h.http.get(

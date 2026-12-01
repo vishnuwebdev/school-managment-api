@@ -7,6 +7,7 @@ import { brandFor, messageByToken, recordClick, recordOpen } from './deliver.js'
 import { askQuestion, recordVote } from './insights.js';
 import { unsubscribeByToken } from './mailings.js';
 import type { Brand } from './settings.js';
+import { textOn } from './layout.js';
 
 const TAGS = ['Email · Public'];
 const Token = z.string().regex(/^[\w-]{10,64}$/);
@@ -28,6 +29,7 @@ const REASON_TEXT: Record<(typeof UNSUBSCRIBE_REASON)[number], string> = {
 /** A small branded page for people who click a link in an email (no sign-in). */
 function page(res: Response, brand: Brand, title: string, body: string, status = 200) {
   const c = /^#[0-9a-fA-F]{6}$/.test(brand.primary) ? brand.primary : '#1F4FD8';
+  const on = textOn(c);
   res
     .status(status)
     .set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -36,12 +38,12 @@ function page(res: Response, brand: Brand, title: string, body: string, status =
 <style>
 body{margin:0;background:#F2F4F8;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#101828}
 .card{max-width:520px;margin:32px auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 1px 3px rgba(16,24,40,.08)}
-.head{background:${c};color:#fff;padding:20px 28px;font-weight:700;font-size:18px}
+.head{background:${c};color:${on};padding:20px 28px;font-weight:700;font-size:18px}
 .body{padding:28px}
 h1{font-size:22px;margin:0 0 10px}p{color:#475467;line-height:1.5;margin:0 0 16px}
 label{display:block;padding:10px 12px;border:1px solid #E4E7EC;border-radius:10px;margin-bottom:8px;cursor:pointer}
 textarea,input[type=text]{width:100%;box-sizing:border-box;border:1px solid #D0D5DD;border-radius:10px;padding:10px;font:inherit;margin-bottom:14px}
-button{background:${c};color:#fff;border:0;border-radius:999px;padding:12px 26px;font:inherit;font-weight:700;cursor:pointer}
+button{background:${c};color:${on};border:0;border-radius:999px;padding:12px 26px;font:inherit;font-weight:700;cursor:pointer}
 .muted{font-size:13px;color:#667085}
 </style></head><body><div class="card"><div class="head">${esc(brand.name)}</div><div class="body">${body}</div></div></body></html>`);
   return undefined;
