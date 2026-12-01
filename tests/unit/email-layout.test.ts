@@ -75,3 +75,16 @@ describe('renderEmail extras', () => {
     expect(html).not.toContain('Unsubscribe');
   });
 });
+
+describe('readable on any brand colour', () => {
+  it('uses dark text on a light brand colour and white on a dark one', async () => {
+    const { textOn } = await import('../../src/modules/email/layout.js');
+    expect(textOn('#C7C3F5')).toBe('#101828'); // light lavender
+    expect(textOn('#1F4FD8')).toBe('#ffffff');
+    const { html } = renderEmail(
+      { ...DEFAULT_BRAND, primary: '#C7C3F5', name: 'New School' },
+      fields,
+    );
+    expect(html).toContain('color:#101828;letter-spacing:.3px;">New School');
+  });
+});

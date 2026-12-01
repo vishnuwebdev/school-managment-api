@@ -25,6 +25,17 @@ const esc = (s: string) =>
 const hex = (c: string, fallback: string) => (/^#[0-9a-fA-F]{6}$/.test(c) ? c : fallback);
 const safeUrl = (u: string) => (/^https?:\/\//i.test(u) ? u : null);
 
+/** Text colour that stays readable on `bg`: dark on light brand colours, white otherwise. */
+export function textOn(bg: string) {
+  const n = parseInt(bg.slice(1), 16);
+  const lin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const l = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return l > 0.4 ? '#101828' : '#ffffff';
+}
+
 /** Mixes a hex colour with white: `t` = 0 gives the colour, 1 gives white. */
 function tint(c: string, t: number) {
   const n = parseInt(c.slice(1), 16);
@@ -60,12 +71,13 @@ export interface EmailExtras {
 export function renderEmail(brand: Brand, f: EmailFields, opts: EmailExtras = {}) {
   const primary = hex(brand.primary, '#1F4FD8');
   const accent = hex(brand.accent, '#F5A524');
+  const onPrimary = textOn(primary);
   const logoUrl = brand.logo_url ? safeUrl(brand.logo_url) : null;
   const button = f.button && safeUrl(f.button.url) ? f.button : undefined;
 
   const header = logoUrl
     ? `<img src="${esc(logoUrl)}" alt="${esc(brand.name)}" height="44" style="display:block;height:44px;max-width:220px;border:0;">`
-    : `<span style="${FONT}font-size:20px;font-weight:700;color:#ffffff;letter-spacing:.3px;">${esc(brand.name)}</span>`;
+    : `<span style="${FONT}font-size:20px;font-weight:700;color:${onPrimary};letter-spacing:.3px;">${esc(brand.name)}</span>`;
 
   const highlights = f.highlights.length
     ? `<tr><td style="padding:0 32px 20px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${tint(primary, 0.92)};border-radius:12px;">
@@ -73,7 +85,7 @@ ${f.highlights
   .map(
     (
       h,
-    ) => `<tr><td width="36" valign="top" style="padding:12px 0 0 16px;"><div style="width:20px;height:20px;border-radius:10px;background:${primary};color:#fff;${FONT}font-size:12px;line-height:20px;text-align:center;">&#10003;</div></td>
+    ) => `<tr><td width="36" valign="top" style="padding:12px 0 0 16px;"><div style="width:20px;height:20px;border-radius:10px;background:${primary};color:${onPrimary};${FONT}font-size:12px;line-height:20px;text-align:center;">&#10003;</div></td>
 <td style="padding:12px 16px 0 8px;${FONT}font-size:15px;line-height:21px;color:#1D2939;font-weight:600;">${esc(h)}</td></tr>`,
   )
   .join('\n')}
@@ -96,7 +108,7 @@ ${f.facts
     : '';
 
   const cta = button
-    ? `<tr><td align="center" style="padding:0 32px 28px;"><a href="${esc(button.url)}" style="display:inline-block;background:${primary};color:#ffffff;${FONT}font-size:16px;font-weight:700;text-decoration:none;padding:14px 32px;border-radius:999px;">${esc(button.label)} &rarr;</a></td></tr>`
+    ? `<tr><td align="center" style="padding:0 32px 28px;"><a href="${esc(button.url)}" style="display:inline-block;background:${primary};color:${onPrimary};${FONT}font-size:16px;font-weight:700;text-decoration:none;padding:14px 32px;border-radius:999px;">${esc(button.label)} &rarr;</a></td></tr>`
     : '';
 
   const pill = (url: string, label: string, bg: string, fg: string) =>
@@ -108,7 +120,7 @@ ${f.facts
     ask || (yes && no)
       ? `<tr><td style="padding:0 32px 28px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${tint(accent, 0.88)};border-radius:12px;"><tr><td align="center" style="padding:18px 16px;">
 ${yes && no ? `<div style="${FONT}font-size:14px;font-weight:700;color:#344054;padding-bottom:6px;">Was this email helpful?</div>${pill(yes, '&#128077; Yes', '#ffffff', '#1E7B3C')}${pill(no, '&#128078; No', '#ffffff', '#B42318')}` : ''}
-${ask ? `<div style="${FONT}font-size:14px;color:#344054;padding:${yes && no ? '12px' : '0'} 0 6px;">Have a question? We reply to every message.</div>${pill(ask, 'Ask us a question &rarr;', primary, '#ffffff')}` : ''}
+${ask ? `<div style="${FONT}font-size:14px;color:#344054;padding:${yes && no ? '12px' : '0'} 0 6px;">Have a question? We reply to every message.</div>${pill(ask, 'Ask us a question &rarr;', primary, onPrimary)}` : ''}
 </td></tr></table></td></tr>`
       : '';
   const unsub = opts.unsubscribeUrl && safeUrl(opts.unsubscribeUrl);
