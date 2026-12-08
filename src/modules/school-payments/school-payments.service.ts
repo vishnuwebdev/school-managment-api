@@ -38,13 +38,7 @@ type InstalmentRow = typeof billingInstalments.$inferSelect;
 
 export type InstalmentStatus = 'PAID_ON_TIME' | 'PAID_LATE' | 'OVERDUE' | 'DUE_SOON' | 'UPCOMING';
 export type FeeStatus =
-  | 'NOT_SET_UP'
-  | 'PAID'
-  | 'OVERDUE'
-  | 'DUE_SOON'
-  | 'PART_PAID'
-  | 'NOT_DUE'
-  | 'CANCELLED';
+  'NOT_SET_UP' | 'PAID' | 'OVERDUE' | 'DUE_SOON' | 'PART_PAID' | 'NOT_DUE' | 'CANCELLED';
 
 // ---- Dates -----------------------------------------------------------------------------------
 
@@ -60,10 +54,13 @@ export function sessionRange(session: string) {
   const y = Number(session.slice(0, 4));
   return { start: `${y}-04-01`, end: `${y + 1}-03-31` };
 }
-const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS);
-const addDays = (day: string, n: number) => new Date(Date.parse(day) + n * DAY_MS).toISOString().slice(0, 10);
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS);
+const addDays = (day: string, n: number) =>
+  new Date(Date.parse(day) + n * DAY_MS).toISOString().slice(0, 10);
 const utcDate = (day: string) => new Date(`${day}T00:00:00.000Z`);
-const isRealDate = (day: string) => !Number.isNaN(Date.parse(day)) && utcDate(day).toISOString().slice(0, 10) === day;
+const isRealDate = (day: string) =>
+  !Number.isNaN(Date.parse(day)) && utcDate(day).toISOString().slice(0, 10) === day;
 const rupees = (minor: number) => `₹${formatMinor(minor, CURRENCY).replace(/\.00$/, '')}`;
 
 // ---- Instalment status (pure, unit-tested) -------------------------------------------------------
@@ -218,7 +215,9 @@ export class SchoolPaymentsService {
     const total = input.amount_minor - discount;
     for (const it of input.instalments)
       if (!isRealDate(it.due_on))
-        throw new ValidationError(`${it.due_on} is not a real date`, { instalments: 'Check the due dates' });
+        throw new ValidationError(`${it.due_on} is not a real date`, {
+          instalments: 'Check the due dates',
+        });
     const sum = input.instalments.reduce((n, it) => n + it.amount_minor, 0);
     if (sum !== total)
       throw new ValidationError(
@@ -233,7 +232,11 @@ export class SchoolPaymentsService {
   async setUpFee(tenantId: string, session: string, input: FeeInput, actor: Actor) {
     const fee = this.checkFee(input);
     return this.deps.db.transaction(async (tx) => {
-      const [tenant] = await tx.select().from(tenants).where(eq(tenants.id, tenantId)).for('update');
+      const [tenant] = await tx
+        .select()
+        .from(tenants)
+        .where(eq(tenants.id, tenantId))
+        .for('update');
       if (!tenant) throw new NotFoundError('School');
       const [existing] = await tx
         .select({ id: subscriptionInvoices.id })
@@ -296,7 +299,10 @@ export class SchoolPaymentsService {
     await this.deps.db.transaction(async (tx) => {
       const inv = await this.lockFee(tx, invoiceId);
       if (inv.status === 'VOID')
-        throw new BusinessRuleError('INVALID_STATE', 'This fee was cancelled and cannot be changed');
+        throw new BusinessRuleError(
+          'INVALID_STATE',
+          'This fee was cancelled and cannot be changed',
+        );
       if (fee.total < inv.paidMinor)
         throw new BusinessRuleError(
           'OPERATION_NOT_ALLOWED',
@@ -327,22 +333,26 @@ export class SchoolPaymentsService {
         })),
       );
       await this.billing.settle(tx, inv.id);
-      await recordAudit(tx, { ...actor, tenantId: inv.tenantId }, {
-        tenantId: inv.tenantId,
-        action: 'SCHOOL_FEE_CHANGED',
-        entityType: 'subscription_invoice',
-        entityId: inv.id,
-        before: {
-          amount_minor: inv.subtotalMinor,
-          discount_minor: inv.discountMinor,
-          instalments: before.map((b) => ({ amount_minor: b.amountMinor, due_on: b.dueDate })),
+      await recordAudit(
+        tx,
+        { ...actor, tenantId: inv.tenantId },
+        {
+          tenantId: inv.tenantId,
+          action: 'SCHOOL_FEE_CHANGED',
+          entityType: 'subscription_invoice',
+          entityId: inv.id,
+          before: {
+            amount_minor: inv.subtotalMinor,
+            discount_minor: inv.discountMinor,
+            instalments: before.map((b) => ({ amount_minor: b.amountMinor, due_on: b.dueDate })),
+          },
+          after: {
+            amount_minor: input.amount_minor,
+            discount_minor: fee.discount,
+            instalments: fee.instalments,
+          },
         },
-        after: {
-          amount_minor: input.amount_minor,
-          discount_minor: fee.discount,
-          instalments: fee.instalments,
-        },
-      });
+      );
     });
   }
 
@@ -400,7 +410,9 @@ export class SchoolPaymentsService {
     const [inv] = await tx
       .select()
       .from(subscriptionInvoices)
-      .where(and(eq(subscriptionInvoices.id, invoiceId), eq(subscriptionInvoices.kind, 'SESSION_FEE')))
+      .where(
+        and(eq(subscriptionInvoices.id, invoiceId), eq(subscriptionInvoices.kind, 'SESSION_FEE')),
+      )
       .for('update');
     if (!inv) throw new NotFoundError('School fee');
     return inv;
@@ -479,11 +491,12 @@ export class SchoolPaymentsService {
       total_minor: cancelled ? 0 : inv.totalMinor,
       paid_minor: inv.paidMinor,
       pending_minor: pending,
-      overdue_minor: cancelled
-        ? 0
-        : overdue.reduce((n, s) => n + s.amount_minor - s.paid_minor, 0),
+      overdue_minor: cancelled ? 0 : overdue.reduce((n, s) => n + s.amount_minor - s.paid_minor, 0),
       overdue_days: cancelled ? 0 : Math.max(0, ...overdue.map((s) => s.days_late)),
-      next_due: cancelled || !next ? null : { due_on: next.due_on, amount_minor: next.amount_minor - next.paid_minor },
+      next_due:
+        cancelled || !next
+          ? null
+          : { due_on: next.due_on, amount_minor: next.amount_minor - next.paid_minor },
       paid_on: inv.paidAt ? day(inv.paidAt) : null,
       cancelled_reason: cancelled ? inv.voidReason : null,
       instalments,
@@ -505,7 +518,9 @@ export class SchoolPaymentsService {
   }
 
   private recordOf(fees: Fee[]) {
-    return paymentRecord(fees.filter((f) => f.status !== 'CANCELLED').flatMap((f) => f.instalments));
+    return paymentRecord(
+      fees.filter((f) => f.status !== 'CANCELLED').flatMap((f) => f.instalments),
+    );
   }
 
   /** One school: every session's fee, schedule and payments, and how reliably it pays. */
@@ -603,7 +618,13 @@ export class SchoolPaymentsService {
   /** Every payment received for school fees, newest first. */
   async ledger(opts: { session?: string; limit: number }) {
     const rows = await this.deps.db
-      .select({ p: subscriptionPayments, session: subscriptionInvoices.session, invoiceNumber: subscriptionInvoices.invoiceNumber, schoolName: tenants.name, schoolId: tenants.id })
+      .select({
+        p: subscriptionPayments,
+        session: subscriptionInvoices.session,
+        invoiceNumber: subscriptionInvoices.invoiceNumber,
+        schoolName: tenants.name,
+        schoolId: tenants.id,
+      })
       .from(subscriptionPayments)
       .innerJoin(subscriptionInvoices, eq(subscriptionInvoices.id, subscriptionPayments.invoiceId))
       .innerJoin(tenants, eq(tenants.id, subscriptionPayments.tenantId))
@@ -704,7 +725,12 @@ export class SchoolPaymentsService {
     const upTo = await this.deps.db
       .select()
       .from(subscriptionPayments)
-      .where(and(eq(subscriptionPayments.invoiceId, inv.id), eq(subscriptionPayments.status, 'RECEIVED')));
+      .where(
+        and(
+          eq(subscriptionPayments.invoiceId, inv.id),
+          eq(subscriptionPayments.status, 'RECEIVED'),
+        ),
+      );
     const paidThen = upTo
       .filter((p) => p.createdAt.getTime() <= pay.createdAt.getTime())
       .reduce((n, p) => n + p.amountMinor, 0);

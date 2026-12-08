@@ -62,9 +62,16 @@ export class EnrollmentService {
   ) {}
 
   /** Runs inside the transaction of every new enrollment (set by the composition root; used for automatic fee billing). */
-  private afterEnrol?: (tx: Executor, tenantId: string, enrollmentId: string, actor: Actor) => Promise<unknown>;
+  private afterEnrol?: (
+    tx: Executor,
+    tenantId: string,
+    enrollmentId: string,
+    actor: Actor,
+  ) => Promise<unknown>;
 
-  setAfterEnrol(fn: (tx: Executor, tenantId: string, enrollmentId: string, actor: Actor) => Promise<unknown>) {
+  setAfterEnrol(
+    fn: (tx: Executor, tenantId: string, enrollmentId: string, actor: Actor) => Promise<unknown>,
+  ) {
     this.afterEnrol = fn;
   }
 

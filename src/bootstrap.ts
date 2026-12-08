@@ -22,7 +22,8 @@ export function createDeps(
   // Redis is optional: without REDIS_URL there is no cache and no queue.
   const redis = env.REDIS_URL ? createRedis(env.REDIS_URL) : null;
   redis?.on('error', (err) => log.warn({ err }, 'redis error'));
-  if (!redis) log.info('REDIS_URL not set: running without cache; outbox events are processed in-process');
+  if (!redis)
+    log.info('REDIS_URL not set: running without cache; outbox events are processed in-process');
   const mailer =
     overrides.mailer ??
     (env.MAIL_DRIVER === 'memory'

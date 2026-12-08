@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, inArray, like, sql } from "drizzle-orm";
-import { uuidv7 } from "uuidv7";
-import type { z } from "zod";
-import type { Deps } from "../../container.js";
-import type { Executor } from "../../db/client.js";
+import { and, asc, desc, eq, inArray, like, sql } from 'drizzle-orm';
+import { uuidv7 } from 'uuidv7';
+import type { z } from 'zod';
+import type { Deps } from '../../container.js';
+import type { Executor } from '../../db/client.js';
 import {
   academicClasses,
   academicSections,
@@ -17,10 +17,10 @@ import {
   studentFeeAssignments,
   students,
   type PaymentPlan,
-} from "../../db/schema/index.js";
-import { recordChange } from "../../platform/record.js";
-import { NotFoundError } from "../../shared/errors.js";
-import { loadStudent } from "../students/support.js";
+} from '../../db/schema/index.js';
+import { recordChange } from '../../platform/record.js';
+import { NotFoundError } from '../../shared/errors.js';
+import { loadStudent } from '../students/support.js';
 import {
   CHARGES_CODE,
   GRADE_LIKE,
@@ -37,16 +37,16 @@ import {
   splitPlan,
   type Ctx,
   type Year,
-} from "./learner-schedule.js";
+} from './learner-schedule.js';
 import type {
   AddChargeBody,
   ChangePlanBody,
   GradeFeesBody,
   PlanSettingsBody,
   TrackerQuery,
-} from "./learner-fees.schemas.js";
-import { applyBp, fromMinor, percentToBp, toMinor } from "./money.js";
-import { PLAN_LABELS, splitEven } from "./schedule.js";
+} from './learner-fees.schemas.js';
+import { applyBp, fromMinor, percentToBp, toMinor } from './money.js';
+import { PLAN_LABELS, splitEven } from './schedule.js';
 import {
   businessRule,
   ensureSettings,
@@ -61,39 +61,25 @@ import {
   type Caller,
   type DemandRow,
   type SettingsRow,
-} from "./support.js";
+} from './support.js';
 
 const OPEN = [...OPEN_ENROLLMENT_STATUSES];
-const PLANS: PaymentPlan[] = ["MONTHLY", "TERMLY", "ANNUAL"];
-const MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
+const PLANS: PaymentPlan[] = ['MONTHLY', 'TERMLY', 'ANNUAL'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const ordinal = (n: number) =>
-  `${n}${n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th"}`;
-const shortDate = (d: string) =>
-  `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`;
+  `${n}${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}`;
+const shortDate = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`;
 
 /** State of one instalment as the learner account shows it. */
 function stateOf(d: DemandRow, today: string) {
   const m = moneyOf(d);
   const out = outstandingOfMoney(m);
-  if (d.status === "WAIVED") return "WAIVED";
-  if (d.status === "WRITTEN_OFF") return "WRITTEN_OFF";
-  if (out <= 0n) return "PAID";
-  if (d.dueDate < today) return "OVERDUE";
-  if (m.paid > 0n) return "PART_PAID";
-  return d.dueDate === today ? "DUE" : "UPCOMING";
+  if (d.status === 'WAIVED') return 'WAIVED';
+  if (d.status === 'WRITTEN_OFF') return 'WRITTEN_OFF';
+  if (out <= 0n) return 'PAID';
+  if (d.dueDate < today) return 'OVERDUE';
+  if (m.paid > 0n) return 'PART_PAID';
+  return d.dueDate === today ? 'DUE' : 'UPCOMING';
 }
 
 const presentLine = (d: DemandRow, today: string) => {
@@ -141,11 +127,8 @@ export class LearnerFeesService {
         ),
       );
     if (!y) {
-      if (id) throw new NotFoundError("Academic year");
-      throw businessRule(
-        "NO_CURRENT_YEAR",
-        "Set a current academic year first",
-      );
+      if (id) throw new NotFoundError('Academic year');
+      throw businessRule('NO_CURRENT_YEAR', 'Set a current academic year first');
     }
     return {
       id: y.id,
@@ -174,34 +157,30 @@ export class LearnerFeesService {
         and(
           eq(feeStructures.tenantId, tenantId),
           eq(feeStructures.academicYearId, yearId),
-          eq(feeStructures.status, "PUBLISHED"),
+          eq(feeStructures.status, 'PUBLISHED'),
           like(feeStructures.code, GRADE_LIKE),
         ),
       );
-    const out = new Map<
-      string,
-      { structure: (typeof rows)[number]; amount: string }
-    >();
+    const out = new Map<string, { structure: (typeof rows)[number]; amount: string }>();
     for (const s of rows) {
       if (!s.academicClassId) continue;
       const comp = await componentOf(ex, tenantId, s.id);
-      if (comp)
-        out.set(s.academicClassId, { structure: s, amount: comp.amount });
+      if (comp) out.set(s.academicClassId, { structure: s, amount: comp.amount });
     }
     return out;
   }
 
   private planDescription(plan: PaymentPlan, s: SettingsRow, year: Year) {
     const p = periodsOf(plan, s, year);
-    if (plan === "MONTHLY") {
-      const first = p[0]?.label.slice(0, 3) ?? "";
-      const last = p[p.length - 1]?.label.slice(0, 3) ?? "";
+    if (plan === 'MONTHLY') {
+      const first = p[0]?.label.slice(0, 3) ?? '';
+      const last = p[p.length - 1]?.label.slice(0, 3) ?? '';
       return `${p.length} equal instalments, due on the ${ordinal(s.monthlyDueDay)}, ${first} to ${last}.`;
     }
-    if (plan === "TERMLY")
-      return `${p.length} instalments, due at the start of each term (${p.map((x) => shortDate(x.dueDate)).join(", ")}).`;
+    if (plan === 'TERMLY')
+      return `${p.length} instalments, due at the start of each term (${p.map((x) => shortDate(x.dueDate)).join(', ')}).`;
     const pct = Number(s.annualDiscountPercent);
-    return `One payment by ${p[0] ? shortDate(p[0].dueDate) : "the due date"}${pct > 0 ? `, with ${pct}% off` : ""}.`;
+    return `One payment by ${p[0] ? shortDate(p[0].dueDate) : 'the due date'}${pct > 0 ? `, with ${pct}% off` : ''}.`;
   }
 
   /** What one instalment of `annual` is on each plan (whole-year split, before any payment). */
@@ -212,7 +191,7 @@ export class LearnerFeesService {
       PLANS.map((plan) => {
         const n = periodsOf(plan, s, year).length || 1;
         const first = splitEven(total, n)[0]!;
-        const amount = plan === "ANNUAL" ? first - applyBp(first, bp) : first;
+        const amount = plan === 'ANNUAL' ? first - applyBp(first, bp) : first;
         return [plan, { instalments: n, amount: fromMinor(amount) }];
       }),
     ) as Record<PaymentPlan, { instalments: number; amount: string }>;
@@ -251,12 +230,7 @@ export class LearnerFeesService {
       this.db
         .select()
         .from(academicClasses)
-        .where(
-          and(
-            eq(academicClasses.tenantId, c.tenantId),
-            eq(academicClasses.status, "ACTIVE"),
-          ),
-        )
+        .where(and(eq(academicClasses.tenantId, c.tenantId), eq(academicClasses.status, 'ACTIVE')))
         .orderBy(asc(academicClasses.sequence), asc(academicClasses.name)),
       this.gradeFeesOf(this.db, c.tenantId, year.id),
       this.db
@@ -291,14 +265,11 @@ export class LearnerFeesService {
           and(
             eq(studentFeeAssignments.tenantId, c.tenantId),
             eq(studentFeeAssignments.academicYearId, year.id),
-            eq(studentFeeAssignments.status, "ACTIVE"),
+            eq(studentFeeAssignments.status, 'ACTIVE'),
             like(studentFeeAssignments.structureCode, GRADE_LIKE),
           ),
         )
-        .groupBy(
-          feeStructures.academicClassId,
-          studentFeeAssignments.paymentPlan,
-        ),
+        .groupBy(feeStructures.academicClassId, studentFeeAssignments.paymentPlan),
     ]);
     const learnerMap = new Map(learners.map((r) => [r.classId, Number(r.n)]));
     const totals: Record<PaymentPlan, number> = {
@@ -334,9 +305,7 @@ export class LearnerFeesService {
           TERMLY: 0,
           ANNUAL: 0,
         };
-        const amounts = fee
-          ? this.planAmounts(fee.amount, settings, year)
-          : null;
+        const amounts = fee ? this.planAmounts(fee.amount, settings, year) : null;
         return {
           class_id: k.id,
           name: k.displayName ?? k.name,
@@ -360,7 +329,7 @@ export class LearnerFeesService {
    * with `update_existing`, learners already billed have what they still owe re-split at the new fee.
    */
   async setGradeFees(c: Caller, input: z.infer<typeof GradeFeesBody>) {
-    requireWide(c.principal, "fees.manage");
+    requireWide(c.principal, 'fees.manage');
     await ensureSettings(this.db, c.tenantId);
     const year = await this.year(this.db, c.tenantId, input.academic_year_id);
     const summary = {
@@ -372,50 +341,37 @@ export class LearnerFeesService {
     };
     await this.db.transaction(async (tx) => {
       const ctx = await this.ctx(tx, c);
-      await tx
-        .select()
-        .from(feeSettings)
-        .where(eq(feeSettings.tenantId, c.tenantId))
-        .for("update");
-      const categoryId = await ensureCategory(tx, ctx, "TUITION", "Tuition");
+      await tx.select().from(feeSettings).where(eq(feeSettings.tenantId, c.tenantId)).for('update');
+      const categoryId = await ensureCategory(tx, ctx, 'TUITION', 'Tuition');
       const current = await this.gradeFeesOf(tx, c.tenantId, year.id);
       for (const f of input.fees) {
         const [klass] = await tx
           .select()
           .from(academicClasses)
-          .where(
-            and(
-              eq(academicClasses.tenantId, c.tenantId),
-              eq(academicClasses.id, f.class_id),
-            ),
-          );
-        if (!klass) throw new NotFoundError("Class");
+          .where(and(eq(academicClasses.tenantId, c.tenantId), eq(academicClasses.id, f.class_id)));
+        if (!klass) throw new NotFoundError('Class');
         const old = current.get(klass.id);
         if (old && toMinor(old.amount) === toMinor(f.annual_fee)) {
           summary.unchanged++;
           continue;
         }
-        const { structure, component } = await insertPublishedStructure(
-          tx,
-          ctx,
-          {
-            code: old?.structure.code ?? gradeCode(klass.code),
-            name: `${klass.displayName ?? klass.name} fee`,
-            yearId: year.id,
-            yearStart: year.startDate,
-            classId: klass.id,
-            categoryId,
-            componentName: "School fees",
-            amount: f.annual_fee,
-            frequency: "ANNUAL",
-            supersedes: old?.structure,
-          },
-        );
+        const { structure, component } = await insertPublishedStructure(tx, ctx, {
+          code: old?.structure.code ?? gradeCode(klass.code),
+          name: `${klass.displayName ?? klass.name} fee`,
+          yearId: year.id,
+          yearStart: year.startDate,
+          classId: klass.id,
+          categoryId,
+          componentName: 'School fees',
+          amount: f.annual_fee,
+          frequency: 'ANNUAL',
+          supersedes: old?.structure,
+        });
         await recordChange(tx, c.actor, c.tenantId, {
-          action: old ? "GRADE_FEE_CHANGED" : "GRADE_FEE_SET",
-          entityType: "fee_structure",
+          action: old ? 'GRADE_FEE_CHANGED' : 'GRADE_FEE_SET',
+          entityType: 'fee_structure',
           entityId: structure.id,
-          event: "fee_structure.published",
+          event: 'fee_structure.published',
           before: old ? { annual_fee: old.amount } : undefined,
           after: {
             class_id: klass.id,
@@ -433,11 +389,11 @@ export class LearnerFeesService {
               and(
                 eq(studentFeeAssignments.tenantId, c.tenantId),
                 eq(studentFeeAssignments.feeStructureId, old.structure.id),
-                eq(studentFeeAssignments.status, "ACTIVE"),
+                eq(studentFeeAssignments.status, 'ACTIVE'),
               ),
             )
             .orderBy(asc(studentFeeAssignments.id))
-            .for("update");
+            .for('update');
           for (const a of assigned) {
             await tx
               .update(studentFeeAssignments)
@@ -484,7 +440,7 @@ export class LearnerFeesService {
               plan: a.paymentPlan!,
               year,
               from: scheduleStart(year, e.startDate),
-              reason: "Class fee set",
+              reason: 'Class fee set',
             });
             summary.learners_billed++;
           }
@@ -496,34 +452,28 @@ export class LearnerFeesService {
 
   /** PATCH /fees/plan-settings: monthly count and due day, term dates, annual discount and due date. */
   async updatePlanSettings(c: Caller, input: z.infer<typeof PlanSettingsBody>) {
-    requireWide(c.principal, "fees.settings.manage");
+    requireWide(c.principal, 'fees.settings.manage');
     await ensureSettings(this.db, c.tenantId);
     const year = await this.year(this.db, c.tenantId).catch(() => null);
     await this.db.transaction(async (tx) => {
-      const before = await readSettings(tx, c.tenantId, "update");
+      const before = await readSettings(tx, c.tenantId, 'update');
       const set: Partial<typeof feeSettings.$inferInsert> = {
         version: before.version + 1,
         updatedBy: c.actor.userId,
       };
       if (input.monthly_instalments !== undefined)
         set.monthlyInstalments = input.monthly_instalments;
-      if (input.monthly_due_day !== undefined)
-        set.monthlyDueDay = input.monthly_due_day;
-      if (input.term_due_dates !== undefined)
-        set.termDueDates = input.term_due_dates;
+      if (input.monthly_due_day !== undefined) set.monthlyDueDay = input.monthly_due_day;
+      if (input.term_due_dates !== undefined) set.termDueDates = input.term_due_dates;
       if (input.annual_discount_percent !== undefined)
         set.annualDiscountPercent = input.annual_discount_percent;
-      if (input.annual_pay_by !== undefined)
-        set.annualPayBy = input.annual_pay_by;
+      if (input.annual_pay_by !== undefined) set.annualPayBy = input.annual_pay_by;
       if (input.default_payment_plan !== undefined)
         set.defaultPaymentPlan = input.default_payment_plan;
-      await tx
-        .update(feeSettings)
-        .set(set)
-        .where(eq(feeSettings.tenantId, c.tenantId));
+      await tx.update(feeSettings).set(set).where(eq(feeSettings.tenantId, c.tenantId));
       await recordChange(tx, c.actor, c.tenantId, {
-        action: "FEE_PLAN_SETTINGS_UPDATED",
-        entityType: "fee_settings",
+        action: 'FEE_PLAN_SETTINGS_UPDATED',
+        entityType: 'fee_settings',
         entityId: c.tenantId,
         before: {
           monthly_instalments: before.monthlyInstalments,
@@ -543,12 +493,7 @@ export class LearnerFeesService {
   // ---- learner account ----------------------------------------------------------------------------
 
   /** The learner's open enrolment in the year (or their latest one), with class and section names. */
-  private async placement(
-    ex: Executor,
-    tenantId: string,
-    studentId: string,
-    yearId: string,
-  ) {
+  private async placement(ex: Executor, tenantId: string, studentId: string, yearId: string) {
     const [e] = await ex
       .select({
         e: enrollments,
@@ -578,10 +523,7 @@ export class LearnerFeesService {
           eq(enrollments.academicYearId, yearId),
         ),
       )
-      .orderBy(
-        sql`${enrollments.status} in ('PENDING','ACTIVE') desc`,
-        desc(enrollments.startDate),
-      )
+      .orderBy(sql`${enrollments.status} in ('PENDING','ACTIVE') desc`, desc(enrollments.startDate))
       .limit(1);
     if (!e) return null;
     const className = e.classDisplay ?? e.className;
@@ -596,43 +538,23 @@ export class LearnerFeesService {
   }
 
   /** The year to show a learner's account for: the given one, the current one, or their latest enrolment's. */
-  private async learnerYear(
-    ex: Executor,
-    tenantId: string,
-    studentId: string,
-    id?: string,
-  ) {
+  private async learnerYear(ex: Executor, tenantId: string, studentId: string, id?: string) {
     if (id) return this.year(ex, tenantId, id);
     const cur = await this.year(ex, tenantId).catch(() => null);
     if (cur) return cur;
     const [e] = await ex
       .select({ y: enrollments.academicYearId })
       .from(enrollments)
-      .where(
-        and(
-          eq(enrollments.tenantId, tenantId),
-          eq(enrollments.studentId, studentId),
-        ),
-      )
+      .where(and(eq(enrollments.tenantId, tenantId), eq(enrollments.studentId, studentId)))
       .orderBy(desc(enrollments.startDate))
       .limit(1);
-    if (!e)
-      throw businessRule(
-        "NO_CURRENT_YEAR",
-        "Set a current academic year first",
-      );
+    if (!e) throw businessRule('NO_CURRENT_YEAR', 'Set a current academic year first');
     return this.year(ex, tenantId, e.y);
   }
 
   /** GET /fees/learners/:student_id — the learner fee account. */
   async account(c: Caller, studentId: string, yearId?: string) {
-    const student = await loadStudent(
-      this.db,
-      c.tenantId,
-      studentId,
-      c.principal,
-      "fees.read",
-    );
+    const student = await loadStudent(this.db, c.tenantId, studentId, c.principal, 'fees.read');
     await ensureSettings(this.db, c.tenantId);
     const year = await this.learnerYear(this.db, c.tenantId, studentId, yearId);
     const now = this.deps.clock.now();
@@ -676,7 +598,7 @@ export class LearnerFeesService {
             eq(studentFeeAssignments.tenantId, c.tenantId),
             eq(studentFeeAssignments.studentId, studentId),
             eq(studentFeeAssignments.academicYearId, year.id),
-            eq(studentFeeAssignments.status, "ACTIVE"),
+            eq(studentFeeAssignments.status, 'ACTIVE'),
             like(studentFeeAssignments.structureCode, GRADE_LIKE),
           ),
         )
@@ -693,19 +615,13 @@ export class LearnerFeesService {
           and(
             eq(feeReceipts.tenantId, schoolPayments.tenantId),
             eq(feeReceipts.paymentId, schoolPayments.id),
-            eq(feeReceipts.status, "ISSUED"),
+            eq(feeReceipts.status, 'ISSUED'),
           ),
         )
         .where(
-          and(
-            eq(schoolPayments.tenantId, c.tenantId),
-            eq(schoolPayments.studentId, studentId),
-          ),
+          and(eq(schoolPayments.tenantId, c.tenantId), eq(schoolPayments.studentId, studentId)),
         )
-        .orderBy(
-          desc(schoolPayments.receivedOn),
-          desc(schoolPayments.paymentNumber),
-        )
+        .orderBy(desc(schoolPayments.receivedOn), desc(schoolPayments.paymentNumber))
         .limit(50),
     ]);
     const grade = demands.filter((r) => isGradeCode(r.code)).map((r) => r.d);
@@ -716,27 +632,19 @@ export class LearnerFeesService {
       rows.reduce((t, d) => t + f(d), 0n);
     const billed = sum(all, (d) => toMinor(d.finalAmount));
     const paid = sum(all, (d) => toMinor(d.paidAmount));
-    const overdue = all.filter((d) => stateOf(d, today) === "OVERDUE");
+    const overdue = all.filter((d) => stateOf(d, today) === 'OVERDUE');
     const owing = sum(overdue, (d) => outstandingOfMoney(moneyOf(d)));
-    const next =
-      all.find(
-        (d) => d.dueDate >= today && outstandingOfMoney(moneyOf(d)) > 0n,
-      ) ?? null;
+    const next = all.find((d) => d.dueDate >= today && outstandingOfMoney(moneyOf(d)) > 0n) ?? null;
     const credit = payments.reduce(
       (t, r) =>
-        r.p.status === "RECEIVED"
-          ? t +
-            toMinor(r.p.amount) -
-            toMinor(r.p.allocatedAmount) -
-            toMinor(r.p.refundedAmount)
+        r.p.status === 'RECEIVED'
+          ? t + toMinor(r.p.amount) - toMinor(r.p.allocatedAmount) - toMinor(r.p.refundedAmount)
           : t,
       0n,
     );
     const annualFee = place ? (fees.get(place.class_id)?.amount ?? null) : null;
     // What changing plan would do: re-split what is still owed from today.
-    const kept = grade.filter(
-      (d) => moneyOf(d).paid > 0n || d.status === "PAID",
-    );
+    const kept = grade.filter((d) => moneyOf(d).paid > 0n || d.status === 'PAID');
     const remaining = annualFee
       ? toMinor(annualFee) - sum(kept, (d) => toMinor(d.originalAmount))
       : 0n;
@@ -746,7 +654,7 @@ export class LearnerFeesService {
         id: student.id,
         full_name: [student.firstName, student.middleName, student.lastName]
           .filter(Boolean)
-          .join(" "),
+          .join(' '),
         student_number: student.studentNumber,
         admission_number: student.admissionNumber,
       },
@@ -773,7 +681,7 @@ export class LearnerFeesService {
         instalments_behind: overdue.length,
         credit: fromMinor(credit),
       },
-      status: owing > 0n ? "OVERDUE" : "UP_TO_DATE",
+      status: owing > 0n ? 'OVERDUE' : 'UP_TO_DATE',
       next_instalment: next
         ? {
             label: next.periodLabel,
@@ -791,9 +699,7 @@ export class LearnerFeesService {
         status: p.status,
         amount: p.amount,
         unallocated_amount: fromMinor(
-          toMinor(p.amount) -
-            toMinor(p.allocatedAmount) -
-            toMinor(p.refundedAmount),
+          toMinor(p.amount) - toMinor(p.allocatedAmount) - toMinor(p.refundedAmount),
         ),
         reference: p.providerReference,
         receipt_id: receiptId,
@@ -802,23 +708,14 @@ export class LearnerFeesService {
       plan_options:
         annualFee && place?.open
           ? PLANS.map((plan) => {
-              const parts = splitPlan(
-                plan,
-                settings,
-                year,
-                remaining,
-                from,
-                today,
-              );
+              const parts = splitPlan(plan, settings, year, remaining, from, today);
               return {
                 plan,
                 label: PLAN_LABELS[plan],
                 description: this.planDescription(plan, settings, year),
                 instalments: parts.length,
-                amount: parts[0]
-                  ? fromMinor(parts[0].amount - parts[0].discount)
-                  : "0.00",
-                discount: parts[0] ? fromMinor(parts[0].discount) : "0.00",
+                amount: parts[0] ? fromMinor(parts[0].amount - parts[0].discount) : '0.00',
+                discount: parts[0] ? fromMinor(parts[0].discount) : '0.00',
                 current: plan === a?.paymentPlan,
               };
             })
@@ -827,41 +724,18 @@ export class LearnerFeesService {
   }
 
   /** POST /fees/learners/:student_id/plan — change how the learner pays; re-splits what they still owe. */
-  async changePlan(
-    c: Caller,
-    studentId: string,
-    input: z.infer<typeof ChangePlanBody>,
-  ) {
-    await loadStudent(
-      this.db,
-      c.tenantId,
-      studentId,
-      c.principal,
-      "fees.manage",
-    );
+  async changePlan(c: Caller, studentId: string, input: z.infer<typeof ChangePlanBody>) {
+    await loadStudent(this.db, c.tenantId, studentId, c.principal, 'fees.manage');
     await ensureSettings(this.db, c.tenantId);
-    const year = await this.learnerYear(
-      this.db,
-      c.tenantId,
-      studentId,
-      input.academic_year_id,
-    );
+    const year = await this.learnerYear(this.db, c.tenantId, studentId, input.academic_year_id);
     await this.db.transaction(async (tx) => {
       const ctx = await this.ctx(tx, c);
       const place = await this.placement(tx, c.tenantId, studentId, year.id);
       if (!place?.open)
-        throw businessRule(
-          "NOT_ENROLLED",
-          "The student is not enrolled in this academic year",
-        );
-      const fee = (await this.gradeFeesOf(tx, c.tenantId, year.id)).get(
-        place.class_id,
-      );
+        throw businessRule('NOT_ENROLLED', 'The student is not enrolled in this academic year');
+      const fee = (await this.gradeFeesOf(tx, c.tenantId, year.id)).get(place.class_id);
       if (!fee)
-        throw businessRule(
-          "NO_GRADE_FEE",
-          `Set the annual fee for ${place.class_name} first`,
-        );
+        throw businessRule('NO_GRADE_FEE', `Set the annual fee for ${place.class_name} first`);
       const component = (await componentOf(tx, c.tenantId, fee.structure.id))!;
       let [a] = await tx
         .select()
@@ -871,19 +745,12 @@ export class LearnerFeesService {
             eq(studentFeeAssignments.tenantId, c.tenantId),
             eq(studentFeeAssignments.studentId, studentId),
             eq(studentFeeAssignments.feeStructureId, fee.structure.id),
-            eq(studentFeeAssignments.status, "ACTIVE"),
+            eq(studentFeeAssignments.status, 'ACTIVE'),
           ),
         )
-        .for("update");
+        .for('update');
       const isNew = !a;
-      if (!a)
-        a = await insertAssignment(
-          tx,
-          ctx,
-          fee.structure,
-          place.enrollment,
-          input.plan,
-        );
+      if (!a) a = await insertAssignment(tx, ctx, fee.structure, place.enrollment, input.plan);
       else if (a.paymentPlan === input.plan) return;
       else
         await tx
@@ -900,40 +767,22 @@ export class LearnerFeesService {
         from: isNew ? start : ctx.today > start ? ctx.today : start,
         reason: isNew
           ? `Billed on the ${PLAN_LABELS[input.plan].toLowerCase()} plan`
-          : `Plan changed from ${PLAN_LABELS[a.paymentPlan ?? "MONTHLY"]} to ${PLAN_LABELS[input.plan]}`,
+          : `Plan changed from ${PLAN_LABELS[a.paymentPlan ?? 'MONTHLY']} to ${PLAN_LABELS[input.plan]}`,
       });
     });
     return this.account(c, studentId, year.id);
   }
 
   /** POST /fees/learners/:student_id/charges — a one-off extra (trip, uniform …) on the learner's account. */
-  async addCharge(
-    c: Caller,
-    studentId: string,
-    input: z.infer<typeof AddChargeBody>,
-  ) {
-    await loadStudent(
-      this.db,
-      c.tenantId,
-      studentId,
-      c.principal,
-      "fees.manage",
-    );
+  async addCharge(c: Caller, studentId: string, input: z.infer<typeof AddChargeBody>) {
+    await loadStudent(this.db, c.tenantId, studentId, c.principal, 'fees.manage');
     await ensureSettings(this.db, c.tenantId);
-    const year = await this.learnerYear(
-      this.db,
-      c.tenantId,
-      studentId,
-      input.academic_year_id,
-    );
+    const year = await this.learnerYear(this.db, c.tenantId, studentId, input.academic_year_id);
     await this.db.transaction(async (tx) => {
       const ctx = await this.ctx(tx, c);
       const place = await this.placement(tx, c.tenantId, studentId, year.id);
       if (!place?.open)
-        throw businessRule(
-          "NOT_ENROLLED",
-          "The student is not enrolled in this academic year",
-        );
+        throw businessRule('NOT_ENROLLED', 'The student is not enrolled in this academic year');
       const [have] = await tx
         .select()
         .from(feeStructures)
@@ -942,19 +791,14 @@ export class LearnerFeesService {
             eq(feeStructures.tenantId, c.tenantId),
             eq(feeStructures.academicYearId, year.id),
             eq(feeStructures.code, CHARGES_CODE),
-            eq(feeStructures.status, "PUBLISHED"),
+            eq(feeStructures.status, 'PUBLISHED'),
           ),
         )
-        .for("update");
+        .for('update');
       let structure = have;
       let component = have ? await componentOf(tx, c.tenantId, have.id) : null;
       if (!structure || !component) {
-        const categoryId = await ensureCategory(
-          tx,
-          ctx,
-          "OTHER",
-          "Other charges",
-        );
+        const categoryId = await ensureCategory(tx, ctx, 'OTHER', 'Other charges');
         const made = await insertPublishedStructure(tx, ctx, {
           code: CHARGES_CODE,
           name: `Other charges ${year.name}`,
@@ -962,9 +806,9 @@ export class LearnerFeesService {
           yearStart: year.startDate,
           classId: null,
           categoryId,
-          componentName: "Other charge",
-          amount: "0.01",
-          frequency: "ONE_TIME",
+          componentName: 'Other charge',
+          amount: '0.01',
+          frequency: 'ONE_TIME',
         });
         structure = made.structure;
         component = made.component;
@@ -977,20 +821,16 @@ export class LearnerFeesService {
             eq(studentFeeAssignments.tenantId, c.tenantId),
             eq(studentFeeAssignments.studentId, studentId),
             eq(studentFeeAssignments.feeStructureId, structure.id),
-            eq(studentFeeAssignments.status, "ACTIVE"),
+            eq(studentFeeAssignments.status, 'ACTIVE'),
           ),
         )
-        .for("update");
-      if (!a)
-        a = await insertAssignment(tx, ctx, structure, place.enrollment, null);
+        .for('update');
+      if (!a) a = await insertAssignment(tx, ctx, structure, place.enrollment, null);
       const [n] = await tx
         .select({ n: sql<number>`count(*)` })
         .from(feeDemands)
         .where(
-          and(
-            eq(feeDemands.tenantId, c.tenantId),
-            eq(feeDemands.studentFeeAssignmentId, a.id),
-          ),
+          and(eq(feeDemands.tenantId, c.tenantId), eq(feeDemands.studentFeeAssignmentId, a.id)),
         );
       const due = input.due_date ?? ctx.today;
       const money = {
@@ -1003,7 +843,7 @@ export class LearnerFeesService {
         writtenOff: 0n,
       };
       const id = uuidv7();
-      const number = await nextNumber(tx, c.tenantId, "FEE", ctx.now);
+      const number = await nextNumber(tx, c.tenantId, 'FEE', ctx.now);
       await tx.insert(feeDemands).values({
         id,
         tenantId: c.tenantId,
@@ -1014,27 +854,23 @@ export class LearnerFeesService {
         studentFeeAssignmentId: a.id,
         feeComponentId: component.id,
         feeCategoryId: component.feeCategoryId,
-        periodKey: `X${String(Number(n?.n ?? 0) + 1).padStart(4, "0")}`,
+        periodKey: `X${String(Number(n?.n ?? 0) + 1).padStart(4, '0')}`,
         periodLabel: input.name,
         description: input.name,
         currency: structure.currency,
         originalAmount: input.amount,
         finalAmount: input.amount,
         dueDate: due,
-        status: statusAfter(
-          { status: "ISSUED", dueDate: due },
-          money,
-          ctx.today,
-        ),
+        status: statusAfter({ status: 'ISSUED', dueDate: due }, money, ctx.today),
         issuedAt: ctx.now,
         issuedBy: c.actor.userId,
         createdBy: c.actor.userId,
       });
       await recordChange(tx, c.actor, c.tenantId, {
-        action: "FEE_CHARGE_ADDED",
-        entityType: "fee_demand",
+        action: 'FEE_CHARGE_ADDED',
+        entityType: 'fee_demand',
         entityId: id,
-        event: "fee_demand.issued",
+        event: 'fee_demand.issued',
         after: { name: input.name, amount: input.amount, due_date: due },
         payload: {
           fee_demand_id: id,
@@ -1084,30 +920,21 @@ export class LearnerFeesService {
         sectionName: academicSections.name,
       })
       .from(e)
-      .innerJoin(
-        students,
-        and(eq(students.tenantId, e.tenantId), eq(students.id, e.studentId)),
-      )
+      .innerJoin(students, and(eq(students.tenantId, e.tenantId), eq(students.id, e.studentId)))
       .innerJoin(
         academicClasses,
-        and(
-          eq(academicClasses.tenantId, e.tenantId),
-          eq(academicClasses.id, e.classId),
-        ),
+        and(eq(academicClasses.tenantId, e.tenantId), eq(academicClasses.id, e.classId)),
       )
       .leftJoin(
         academicSections,
-        and(
-          eq(academicSections.tenantId, e.tenantId),
-          eq(academicSections.id, e.sectionId),
-        ),
+        and(eq(academicSections.tenantId, e.tenantId), eq(academicSections.id, e.sectionId)),
       )
       .where(
         and(
           eq(e.tenantId, c.tenantId),
           eq(e.academicYearId, year.id),
           inArray(e.status, OPEN),
-          feeScope(c.principal, "fees.read", {
+          feeScope(c.principal, 'fees.read', {
             tenantId: e.tenantId,
             studentId: e.studentId,
           }),
@@ -1118,7 +945,7 @@ export class LearnerFeesService {
     const out = sql`(${d.finalAmount} - ${d.paidAmount} - ${d.writtenOffAmount})`;
     const pastDue = sql`${owed} and ${d.dueDate} < ${today} and ${out} > 0`;
     const isGrade = sql`${studentFeeAssignments.structureCode} like ${GRADE_LIKE}`;
-    const [ty, tm] = today.split("-").map(Number) as [number, number];
+    const [ty, tm] = today.split('-').map(Number) as [number, number];
     const monthEnd = new Date(Date.UTC(ty, tm, 0)).toISOString().slice(0, 10);
     const comingUp = sql`${owed} and ${d.dueDate} >= ${today} and ${out} > 0`;
     const money = ids.length
@@ -1136,9 +963,7 @@ export class LearnerFeesService {
             dueThisMonth: sql<string>`coalesce(sum(case when ${comingUp} and ${d.dueDate} <= ${monthEnd} then ${out} else 0 end), 0)`,
             untouchedOverdue: sql<number>`coalesce(sum(case when ${pastDue} and ${d.paidAmount} = 0 then 1 else 0 end), 0)`,
             instalments: sql<number>`coalesce(sum(case when ${isGrade} then 1 else 0 end), 0)`,
-            instalment: sql<
-              string | null
-            >`max(case when ${isGrade} then ${d.finalAmount} end)`,
+            instalment: sql<string | null>`max(case when ${isGrade} then ${d.finalAmount} end)`,
           })
           .from(d)
           .innerJoin(
@@ -1169,7 +994,7 @@ export class LearnerFeesService {
             and(
               eq(studentFeeAssignments.tenantId, c.tenantId),
               eq(studentFeeAssignments.academicYearId, year.id),
-              eq(studentFeeAssignments.status, "ACTIVE"),
+              eq(studentFeeAssignments.status, 'ACTIVE'),
               like(studentFeeAssignments.structureCode, GRADE_LIKE),
               inArray(studentFeeAssignments.studentId, ids),
             ),
@@ -1179,29 +1004,23 @@ export class LearnerFeesService {
     const pm = new Map(plans.map((r) => [r.studentId, r.plan]));
     const rows = learners.map((l) => {
       const m = mm.get(l.studentId);
-      const paid = toMinor(String(m?.paid ?? "0"));
-      const due = toMinor(String(m?.dueToDate ?? "0"));
-      const owing = toMinor(String(m?.owing ?? "0"));
-      const billed = toMinor(String(m?.billed ?? "0"));
-      const balance = toMinor(String(m?.balance ?? "0"));
-      const dueMonth = toMinor(String(m?.dueThisMonth ?? "0"));
+      const paid = toMinor(String(m?.paid ?? '0'));
+      const due = toMinor(String(m?.dueToDate ?? '0'));
+      const owing = toMinor(String(m?.owing ?? '0'));
+      const billed = toMinor(String(m?.billed ?? '0'));
+      const balance = toMinor(String(m?.balance ?? '0'));
+      const dueMonth = toMinor(String(m?.dueThisMonth ?? '0'));
       const status =
-        owing <= 0n
-          ? "UP_TO_DATE"
-          : Number(m?.untouchedOverdue ?? 0) > 0
-            ? "OVERDUE"
-            : "PART_PAID";
+        owing <= 0n ? 'UP_TO_DATE' : Number(m?.untouchedOverdue ?? 0) > 0 ? 'OVERDUE' : 'PART_PAID';
       const className = l.classDisplay ?? l.className;
       return {
         student_id: l.studentId,
-        full_name: [l.first, l.middle, l.last].filter(Boolean).join(" "),
+        full_name: [l.first, l.middle, l.last].filter(Boolean).join(' '),
         student_number: l.number,
         admission_number: l.admission,
         class_id: l.classId,
         section_id: l.sectionId,
-        class_label: l.sectionName
-          ? `${className} · ${l.sectionName}`
-          : className,
+        class_label: l.sectionName ? `${className} · ${l.sectionName}` : className,
         class_seq: l.classSeq,
         plan: pm.get(l.studentId) ?? null,
         instalments: Number(m?.instalments ?? 0),
@@ -1224,12 +1043,11 @@ export class LearnerFeesService {
     });
     const total = (rs: typeof rows, f: (r: (typeof rows)[number]) => bigint) =>
       rs.reduce((t, r) => t + f(r), 0n);
-    const pct = (a: bigint, b: bigint) =>
-      b > 0n ? Number((a * 1000n) / b) / 10 : 0;
+    const pct = (a: bigint, b: bigint) => (b > 0n ? Number((a * 1000n) / b) / 10 : 0);
     // By class (and section), always over the whole year's learners.
     const groups = new Map<string, typeof rows>();
     for (const r of rows) {
-      const k = `${r.class_id}|${r.section_id ?? ""}`;
+      const k = `${r.class_id}|${r.section_id ?? ''}`;
       groups.set(k, [...(groups.get(k) ?? []), r]);
     }
     const byClass = [...groups.values()]
@@ -1250,7 +1068,7 @@ export class LearnerFeesService {
       .sort((a, b) => a.seq - b.seq || a.label.localeCompare(b.label))
       .map(({ seq: _seq, ...rest }) => rest);
     const planMix = { MONTHLY: 0, TERMLY: 0, ANNUAL: 0, NONE: 0 };
-    for (const r of rows) planMix[r.plan ?? "NONE"]++;
+    for (const r of rows) planMix[r.plan ?? 'NONE']++;
 
     // The list: class / section / search filters, then status counts, then the status filter.
     const needle = q.search?.toLowerCase();
@@ -1261,7 +1079,7 @@ export class LearnerFeesService {
         (!needle ||
           r.full_name.toLowerCase().includes(needle) ||
           r.student_number.toLowerCase().includes(needle) ||
-          (r.admission_number ?? "").toLowerCase().includes(needle)),
+          (r.admission_number ?? '').toLowerCase().includes(needle)),
     );
     type Row = (typeof rows)[number];
     const groupOf: Record<string, (r: Row) => boolean> = {
@@ -1270,13 +1088,12 @@ export class LearnerFeesService {
       NO_PLAN: (r) => r.plan === null,
       DUE_THIS_MONTH: (r) => r._dueMonth > 0n,
     };
-    const matches = (r: Row, f: string) =>
-      groupOf[f] ? groupOf[f](r) : r.status === f;
+    const matches = (r: Row, f: string) => (groupOf[f] ? groupOf[f](r) : r.status === f);
     const counts = {
       ALL: filtered.length,
-      OVERDUE: filtered.filter((r) => r.status === "OVERDUE").length,
-      PART_PAID: filtered.filter((r) => r.status === "PART_PAID").length,
-      UP_TO_DATE: filtered.filter((r) => r.status === "UP_TO_DATE").length,
+      OVERDUE: filtered.filter((r) => r.status === 'OVERDUE').length,
+      PART_PAID: filtered.filter((r) => r.status === 'PART_PAID').length,
+      UP_TO_DATE: filtered.filter((r) => r.status === 'UP_TO_DATE').length,
       BEHIND: filtered.filter(groupOf.BEHIND!).length,
       PAID_IN_FULL: filtered.filter(groupOf.PAID_IN_FULL!).length,
       NO_PLAN: filtered.filter(groupOf.NO_PLAN!).length,
@@ -1287,8 +1104,7 @@ export class LearnerFeesService {
       .filter((r) => !q.status || matches(r, q.status))
       .sort(
         (a, b) =>
-          rank[a.status as keyof typeof rank] -
-            rank[b.status as keyof typeof rank] ||
+          rank[a.status as keyof typeof rank] - rank[b.status as keyof typeof rank] ||
           (a._owing === b._owing ? 0 : a._owing > b._owing ? -1 : 1) ||
           a.full_name.localeCompare(b.full_name),
       );
@@ -1328,21 +1144,21 @@ export class LearnerFeesService {
   async trackerCsv(c: Caller, q: z.infer<typeof TrackerQuery>) {
     const t = await this.tracker(c, { ...q, page: 1, page_size: 100_000 });
     const esc = (v: unknown) => {
-      const s = v == null ? "" : String(v);
+      const s = v == null ? '' : String(v);
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const head = [
-      "Learner",
-      "Student no.",
-      "Admission no.",
-      "Class",
-      "Plan",
-      "Instalments",
-      "Instalment",
-      "Paid",
-      "Due to date",
-      "Owing",
-      "Status",
+      'Learner',
+      'Student no.',
+      'Admission no.',
+      'Class',
+      'Plan',
+      'Instalments',
+      'Instalment',
+      'Paid',
+      'Due to date',
+      'Owing',
+      'Status',
     ];
     const lines = t.learners.map((r) =>
       [
@@ -1350,7 +1166,7 @@ export class LearnerFeesService {
         r.student_number,
         r.admission_number,
         r.class_label,
-        r.plan ? PLAN_LABELS[r.plan] : "",
+        r.plan ? PLAN_LABELS[r.plan] : '',
         r.instalments,
         r.instalment_amount,
         r.paid,
@@ -1359,8 +1175,8 @@ export class LearnerFeesService {
         r.status,
       ]
         .map(esc)
-        .join(","),
+        .join(','),
     );
-    return [head.join(","), ...lines].join("\n") + "\n";
+    return [head.join(','), ...lines].join('\n') + '\n';
   }
 }

@@ -176,7 +176,9 @@ describe('teaching days', () => {
     const s = await ok(await api.get('/timetable/settings'));
     expect(s.working_days).toEqual([1, 2, 3, 4, 5, 6]);
     // The tests below count lessons on a Monday-to-Friday week.
-    await ok(await api.patch('/timetable/settings', { version: s.version, working_days: [1, 2, 3, 4, 5] }));
+    await ok(
+      await api.patch('/timetable/settings', { version: s.version, working_days: [1, 2, 3, 4, 5] }),
+    );
   });
 });
 

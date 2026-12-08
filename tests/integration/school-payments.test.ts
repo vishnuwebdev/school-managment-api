@@ -57,7 +57,9 @@ describe('default fee', () => {
     expect(s).toMatchObject({ currency: 'INR', current_session: SESSION });
     expect(s.default_fee_minor).toBeGreaterThan(0);
     ok(await root.put('/platform/school-payments/settings', { default_fee_minor: 12_000_00 }));
-    expect(ok(await root.get('/platform/school-payments/settings')).default_fee_minor).toBe(12_000_00);
+    expect(ok(await root.get('/platform/school-payments/settings')).default_fee_minor).toBe(
+      12_000_00,
+    );
     ok(await root.put('/platform/school-payments/settings', { default_fee_minor: 10_000_00 }));
   });
 });
@@ -164,14 +166,20 @@ describe('a school’s yearly fee', () => {
       instalments: [{ amount_minor: 8_000_00, due_on: shift(1) }],
     });
     expect(res.status).toBe(422);
-    const cancel = await root.post(`/platform/school-payments/fees/${feeId}/cancel`, { reason: 'Mistake' });
+    const cancel = await root.post(`/platform/school-payments/fees/${feeId}/cancel`, {
+      reason: 'Mistake',
+    });
     expect(cancel.status).toBe(422);
   });
 
   it('a reversed payment reopens the fee', async () => {
     const fee = ok(await root.get(`/platform/tenants/${S.tenantId}/school-payments`)).fees[0];
     const latest = fee.payments[0];
-    ok(await root.post(`/platform/school-payments/payments/${latest.id}/reverse`, { reason: 'Bounced' }));
+    ok(
+      await root.post(`/platform/school-payments/payments/${latest.id}/reverse`, {
+        reason: 'Bounced',
+      }),
+    );
     const after = ok(await root.get(`/platform/tenants/${S.tenantId}/school-payments`)).fees[0];
     expect(after.pending_minor).toBe(5_000_00);
     expect(after.status).toBe('DUE_SOON');
@@ -189,7 +197,12 @@ describe('a school’s yearly fee', () => {
       }),
     );
     const fee = ok(await root.get(`/platform/tenants/${S.tenantId}/school-payments`)).fees[0];
-    expect(fee).toMatchObject({ total_minor: 12_000_00, pending_minor: 7_000_00, status: 'PART_PAID', discount_minor: 0 });
+    expect(fee).toMatchObject({
+      total_minor: 12_000_00,
+      pending_minor: 7_000_00,
+      status: 'PART_PAID',
+      discount_minor: 0,
+    });
   });
 
   it('shows in the overview and the ledger, with PDFs', async () => {
@@ -213,13 +226,22 @@ describe('a school’s yearly fee', () => {
   it('the school sees its own fees read-only, and not another school’s', async () => {
     const v = ok(await S.api.get('/tenants/current/school-payments'));
     expect(v.fees[0].id).toBe(feeId);
-    expect((await S.api.get(`/tenants/current/school-payments/fees/${feeId}/pdf`)).status).toBe(200);
+    expect((await S.api.get(`/tenants/current/school-payments/fees/${feeId}/pdf`)).status).toBe(
+      200,
+    );
     expect(
-      (await S.api.post(`/platform/school-payments/fees/${feeId}/payments`, { amount_minor: 100, method: 'CASH' })).status,
+      (
+        await S.api.post(`/platform/school-payments/fees/${feeId}/payments`, {
+          amount_minor: 100,
+          method: 'CASH',
+        })
+      ).status,
     ).toBeGreaterThanOrEqual(401);
 
     const other = await newSchool();
-    expect((await other.api.get(`/tenants/current/school-payments/fees/${feeId}/pdf`)).status).toBe(404);
+    expect((await other.api.get(`/tenants/current/school-payments/fees/${feeId}/pdf`)).status).toBe(
+      404,
+    );
     expect(ok(await other.api.get('/tenants/current/school-payments')).fees).toHaveLength(0);
   });
 
@@ -233,7 +255,11 @@ describe('a school’s yearly fee', () => {
       }),
       201,
     );
-    ok(await root.post(`/platform/school-payments/fees/${first.invoice_id}/cancel`, { reason: 'Wrong amount' }));
+    ok(
+      await root.post(`/platform/school-payments/fees/${first.invoice_id}/cancel`, {
+        reason: 'Wrong amount',
+      }),
+    );
     let o = ok(await root.get('/platform/school-payments/overview'));
     expect(o.schools.find((r: Json) => r.school.id === T.tenantId).status).toBe('NOT_SET_UP');
     ok(

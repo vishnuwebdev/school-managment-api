@@ -304,27 +304,23 @@ describe('uptime', () => {
     await db.delete(systemHeartbeats);
     const prev = randomUUID();
     const at = new Date(Date.now() - 10 * 60_000);
-    await db
-      .insert(systemHeartbeats)
-      .values({
-        at,
+    await db.insert(systemHeartbeats).values({
+      at,
+      instanceId: prev,
+      rssMb: opts.rss ?? 150,
+      heapMb: 80,
+      cpuPct: 5,
+      lagMs: 3,
+      version: opts.version,
+    });
+    if (opts.event)
+      await db.insert(systemEvents).values({
+        at: new Date(at.getTime() + 5_000),
         instanceId: prev,
-        rssMb: opts.rss ?? 150,
-        heapMb: 80,
-        cpuPct: 5,
-        lagMs: 3,
+        kind: opts.event,
+        detail: opts.detail ?? null,
         version: opts.version,
       });
-    if (opts.event)
-      await db
-        .insert(systemEvents)
-        .values({
-          at: new Date(at.getTime() + 5_000),
-          instanceId: prev,
-          kind: opts.event,
-          detail: opts.detail ?? null,
-          version: opts.version,
-        });
   }
 
   it('records an outage with the reason when the API comes back', async () => {

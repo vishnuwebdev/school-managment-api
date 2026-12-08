@@ -180,10 +180,7 @@ describe('staff import', () => {
     const res = await upload(
       api,
       '/teachers/import',
-      csv([
-        `Eve,Rep${tag},eve.${tag}@example.com,`,
-        `Eva,Rep${tag},eve.${tag}@example.com,`,
-      ]),
+      csv([`Eve,Rep${tag},eve.${tag}@example.com,`, `Eva,Rep${tag},eve.${tag}@example.com,`]),
       'text/csv',
     );
     expect(res.body.data.rows[1].errors.join(' ')).toMatch(/same person as row 2/);

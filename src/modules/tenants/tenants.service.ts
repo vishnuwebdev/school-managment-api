@@ -63,7 +63,11 @@ import type {
 type ProfileInput = Partial<z.infer<typeof CreateTenantBody>>;
 
 const NO_APPS: Record<AppSwitch, boolean> = { teacher_app: false, parent_app: false, email: false };
-const SWITCH_NAME: Record<AppSwitch, string> = { teacher_app: 'Teacher app', parent_app: 'Parent app', email: 'Email' };
+const SWITCH_NAME: Record<AppSwitch, string> = {
+  teacher_app: 'Teacher app',
+  parent_app: 'Parent app',
+  email: 'Email',
+};
 
 const DEFAULT_WORKING_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
@@ -149,7 +153,10 @@ export class TenantService {
   /** Testing only: the school back to "just set up". See school-wipe.ts for what is kept. */
   async wipeData(tenantId: string, confirmCode: string, actor: Actor) {
     const result = await wipeSchoolData(this.deps, tenantId, confirmCode, actor);
-    await Promise.all([this.entitlements.invalidate(tenantId), this.authz.invalidateTenant(tenantId)]);
+    await Promise.all([
+      this.entitlements.invalidate(tenantId),
+      this.authz.invalidateTenant(tenantId),
+    ]);
     return result;
   }
 

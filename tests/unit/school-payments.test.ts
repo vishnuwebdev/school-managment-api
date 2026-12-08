@@ -35,8 +35,18 @@ describe('allocate', () => {
       ],
       '2026-11-20',
     );
-    expect(s[0]).toMatchObject({ paid_minor: 5000, paid_on: '2026-05-10', status: 'PAID_LATE', days_late: 10 });
-    expect(s[1]).toMatchObject({ paid_minor: 5000, paid_on: '2026-10-01', status: 'PAID_ON_TIME', days_late: 0 });
+    expect(s[0]).toMatchObject({
+      paid_minor: 5000,
+      paid_on: '2026-05-10',
+      status: 'PAID_LATE',
+      days_late: 10,
+    });
+    expect(s[1]).toMatchObject({
+      paid_minor: 5000,
+      paid_on: '2026-10-01',
+      status: 'PAID_ON_TIME',
+      days_late: 0,
+    });
   });
 
   it('shows overdue, due soon and not yet due', () => {
@@ -50,15 +60,13 @@ describe('allocate', () => {
   });
 
   it('counts the payment record', () => {
-    const s = allocate(
-      schedule,
-      [{ amountMinor: 5000, receivedOn: '2026-04-30' }],
-      '2026-11-20',
-    );
+    const s = allocate(schedule, [{ amountMinor: 5000, receivedOn: '2026-04-30' }], '2026-11-20');
     expect(paymentRecord(s)).toEqual({ on_time: 1, late: 1, counted: 2, rating: 'OFTEN_LATE' });
     expect(paymentRecord(allocate(schedule, [], '2026-04-01')).rating).toBeNull();
     expect(
-      paymentRecord(allocate(schedule, [{ amountMinor: 10000, receivedOn: '2026-04-01' }], '2026-11-20')).rating,
+      paymentRecord(
+        allocate(schedule, [{ amountMinor: 10000, receivedOn: '2026-04-01' }], '2026-11-20'),
+      ).rating,
     ).toBe('GOOD');
   });
 });

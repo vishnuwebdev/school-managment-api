@@ -89,7 +89,13 @@ describe('switched-off parts', () => {
     const f: string[] = me.entitlements.features;
     for (const code of ['students', 'academics', 'attendance', 'examinations', 'fees', 'timetable'])
       expect(f, code).toContain(code);
-    for (const code of ['teachers.mobile_app', 'parent_portal', 'communication', 'custom_roles', 'email'])
+    for (const code of [
+      'teachers.mobile_app',
+      'parent_portal',
+      'communication',
+      'custom_roles',
+      'email',
+    ])
       expect(f, code).not.toContain(code);
     expect(me.entitlements.access_mode).toBe('FULL');
     const detail = ok(await root.get(`/platform/tenants/${s.tenantId}`));

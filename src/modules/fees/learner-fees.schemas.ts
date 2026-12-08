@@ -1,13 +1,10 @@
-import { z } from "zod";
-import { PAYMENT_PLAN } from "../../db/schema/index.js";
-import { Money, PositiveMoney } from "./fees.schemas.js";
+import { z } from 'zod';
+import { PAYMENT_PLAN } from '../../db/schema/index.js';
+import { Money, PositiveMoney } from './fees.schemas.js';
 
 const MonthDay = z
   .string()
-  .regex(
-    /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/,
-    "Use 'MM-DD', e.g. '01-31'",
-  );
+  .regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, "Use 'MM-DD', e.g. '01-31'");
 
 export const YearQuery = z.object({ academic_year_id: z.uuid().optional() });
 
@@ -18,7 +15,7 @@ export const GradeFeesBody = z.object({
     .min(1)
     .max(60)
     .refine((f) => new Set(f.map((x) => x.class_id)).size === f.length, {
-      message: "A class can appear only once",
+      message: 'A class can appear only once',
     }),
   /** Re-split what learners already billed still owe, at the new fee (default true). */
   update_existing: z.boolean().default(true),
@@ -28,10 +25,7 @@ export const PlanSettingsBody = z.object({
   monthly_instalments: z.number().int().min(1).max(12).optional(),
   monthly_due_day: z.number().int().min(1).max(28).optional(),
   term_due_dates: z.array(MonthDay).min(1).max(6).nullable().optional(),
-  annual_discount_percent: Money.refine(
-    (v) => Number(v) <= 100,
-    "At most 100",
-  ).optional(),
+  annual_discount_percent: Money.refine((v) => Number(v) <= 100, 'At most 100').optional(),
   annual_pay_by: MonthDay.nullable().optional(),
   default_payment_plan: z.enum(PAYMENT_PLAN).optional(),
 });
@@ -48,14 +42,14 @@ export const AddChargeBody = z.object({
   academic_year_id: z.uuid().optional(),
 });
 
-export const TRACKER_STATUS = ["OVERDUE", "PART_PAID", "UP_TO_DATE"] as const;
+export const TRACKER_STATUS = ['OVERDUE', 'PART_PAID', 'UP_TO_DATE'] as const;
 /** List filters: a row status, or a group (behind = owes something overdue). */
 export const TRACKER_FILTER = [
   ...TRACKER_STATUS,
-  "BEHIND",
-  "PAID_IN_FULL",
-  "NO_PLAN",
-  "DUE_THIS_MONTH",
+  'BEHIND',
+  'PAID_IN_FULL',
+  'NO_PLAN',
+  'DUE_THIS_MONTH',
 ] as const;
 export const TrackerQuery = z.object({
   academic_year_id: z.uuid().optional(),

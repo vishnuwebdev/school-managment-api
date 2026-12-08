@@ -28,7 +28,9 @@ async function setup(a: Api) {
   });
   expect(y.status, JSON.stringify(y.body)).toBe(201);
   const yearId = y.body.data.id as string;
-  expect((await a.post(`/academic-years/${yearId}/activate`, { complete_current: true })).status).toBe(200);
+  expect(
+    (await a.post(`/academic-years/${yearId}/activate`, { complete_current: true })).status,
+  ).toBe(200);
   const cls = await a.post('/academic-classes', { code: uniq('G5'), name: 'Grade 5', sequence: 5 });
   const classId = cls.body.data.id as string;
   const section = async (name: string) => {
@@ -47,7 +49,12 @@ async function setup(a: Api) {
       first_name: first,
       last_name: uniq('Fam'),
       gender: 'FEMALE',
-      enrollment: { academic_year_id: yearId, class_id: classId, section_id: sectionId, start_date: daysAgo(60) },
+      enrollment: {
+        academic_year_id: yearId,
+        class_id: classId,
+        section_id: sectionId,
+        start_date: daysAgo(60),
+      },
     });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     return r.body.data.id as string;
@@ -97,9 +104,9 @@ describe('GET /dashboard/school', () => {
     );
     expect(point).toMatchObject({ percent: 50, marked: 2 });
     // Section B has no register today.
-    expect((d.attendance.not_started as { section_id: string }[]).map((s) => s.section_id)).toContain(
-      st.secB,
-    );
+    expect(
+      (d.attendance.not_started as { section_id: string }[]).map((s) => s.section_id),
+    ).toContain(st.secB);
     expect(d.classes.totals.sections).toBeGreaterThanOrEqual(2);
     expect(d.classes.totals.enrolled).toBeGreaterThanOrEqual(3);
     expect(Array.isArray(d.events)).toBe(true);
@@ -107,7 +114,7 @@ describe('GET /dashboard/school', () => {
       expect(Object.keys(d)).toContain(k);
   });
 
-  it("another school sees only its own numbers", async () => {
+  it('another school sees only its own numbers', async () => {
     const res = await B.admin.api.get('/dashboard/school');
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.data.academic_year).toBeNull();
