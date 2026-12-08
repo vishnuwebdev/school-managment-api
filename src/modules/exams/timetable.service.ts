@@ -813,15 +813,13 @@ export class ExamTimetableService {
   }
 
   /**
-   * Marks for a paper may be entered by anyone with school-wide marks access, by a
-   * teacher whose marks access covers the class (their sections / classes), or by
-   * one of the paper's markers.
+   * Marks for a paper may be entered by anyone with school-wide marks access, by one of the
+   * paper's markers (both: the whole paper, returns false), or by a teacher whose marks access
+   * covers the class (only their own sections / classes, returns true).
    */
   async assertCanEnterMarks(tenantId: string, principal: Principal, paperId: string) {
-    if (hasTenantWideScope(principal, 'exams.marks.enter')) return;
+    if (hasTenantWideScope(principal, 'exams.marks.enter')) return false;
     const { paper } = await this.loadPaper(this.db, tenantId, paperId);
-    const reach = await reachableClassIds(this.db, { tenantId, principal }, 'exams.marks.enter');
-    if (reach === null || reach.includes(paper.classId)) return;
     const teacherId = await this.myTeacherId(tenantId, principal);
     if (teacherId) {
       const [m] = await this.db
@@ -835,8 +833,11 @@ export class ExamTimetableService {
             eq(examPaperStaff.role, 'MARKER'),
           ),
         );
-      if (m) return;
+      if (m) return false;
     }
+    const reach = await reachableClassIds(this.db, { tenantId, principal }, 'exams.marks.enter');
+    if (reach === null) return false;
+    if (reach.includes(paper.classId)) return true;
     throw new AuthorizationError(
       'PERMISSION_DENIED',
       'You can enter marks only for classes you teach or papers you are marking',

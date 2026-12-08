@@ -53,7 +53,7 @@ export const MAX_PLAN_INSTALMENTS = 6;
 
 export type ArrearsStep = 'DUE_FIRST' | 'DUE_SECOND' | 'LETTER' | 'HANDOVER' | 'PLAN' | 'NONE';
 
-/** The next ladder step for a ltudent. Pure, so the rules can be tested without a database. */
+/** The next ladder step for a student. Pure, so the rules can be tested without a database. */
 export function nextStep(days: number, last: ReminderStage | null, onPlan: boolean): ArrearsStep {
   if (onPlan) return 'PLAN';
   if (last === null) return days >= LADDER_DAYS.FIRST_REMINDER ? 'DUE_FIRST' : 'NONE';
@@ -419,7 +419,7 @@ export class ArrearsService {
     if (!o)
       throw businessRule(
         'NOTHING_OVERDUE',
-        'This ltudent has no overdue fees, so there is nothing to follow up',
+        'This student has no overdue fees, so there is nothing to follow up',
         {},
         'OPERATION_NOT_ALLOWED',
       );
@@ -429,7 +429,7 @@ export class ArrearsService {
       throw businessRule(
         'OUT_OF_ORDER',
         have + 1 >= REMINDER_STAGE.length
-          ? 'Every step of the ladder has already been taken for this ltudent'
+          ? 'Every step of the ladder has already been taken for this student'
           : `The next step is ${REMINDER_STAGE[have + 1]!.replaceAll('_', ' ').toLowerCase()}`,
         { last_stage: last, next_stage: REMINDER_STAGE[have + 1] ?? null },
         'OPERATION_NOT_ALLOWED',
@@ -482,7 +482,7 @@ export class ArrearsService {
     return out;
   }
 
-  /** Net amount allocated to a ltudent's fees since the plan was agreed (an instant, so time zones cannot shift it). */
+  /** Net amount allocated to a student's fees since the plan was agreed (an instant, so time zones cannot shift it). */
   private async paidSince(ex: Executor, tenantId: string, studentId: string, since: Date) {
     const [r] = await ex
       .select({
@@ -632,7 +632,7 @@ export class ArrearsService {
       if (existing)
         throw businessRule(
           'PLAN_ALREADY_ACTIVE',
-          'This ltudent already has an active payment plan. Cancel it before creating another.',
+          'This student already has an active payment plan. Cancel it before creating another.',
           { plan_id: existing.id },
           'OPERATION_NOT_ALLOWED',
         );
@@ -642,7 +642,7 @@ export class ArrearsService {
       if (!o)
         throw businessRule(
           'NOTHING_OVERDUE',
-          'This ltudent has no overdue fees to put on a plan',
+          'This student has no overdue fees to put on a plan',
           {},
           'OPERATION_NOT_ALLOWED',
         );

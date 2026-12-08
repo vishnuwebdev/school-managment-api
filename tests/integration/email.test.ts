@@ -301,6 +301,9 @@ describe('sent-email log', () => {
   beforeAll(async () => {
     const pa = await provision();
     const pb = await provision();
+    // Email is a per-school switch, off until the Super Admin turns it on.
+    for (const t of [pa, pb])
+      ok(await root.put(`/platform/tenants/${t.tenantId}/apps`, { email: true }));
     a = { ...pa, api: (await h.acceptAndLogin(pa.email)).api };
     b = { ...pb, api: (await h.acceptAndLogin(pb.email)).api };
   });
