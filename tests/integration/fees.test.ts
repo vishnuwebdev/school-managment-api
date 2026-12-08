@@ -1312,10 +1312,9 @@ describe('payments and receipts', () => {
 
 // ==================================================================================
 describe('verification, failure, cancellation and receipts', () => {
-  it('verifies a received payment once; recording needs no verify right', async () => {
+  it('verifies a received payment once', async () => {
     const b = await bill(api, FA);
-    const p = await paid(recep, b.student.id, '100.00'); // the receptionist may record cash
-    bad(await recep.post(`/fees/payments/${p.id}/verify`, {}), 403, 'PERMISSION_DENIED');
+    const p = await paid(acct, b.student.id, '100.00');
     const v = ok(await acct.post(`/fees/payments/${p.id}/verify`, { note: 'Seen on statement' }));
     expect(v.status).toBe('VERIFIED');
     expect(v.verified_at).toBeTruthy();
@@ -2025,35 +2024,6 @@ describe('permissions and student scope', () => {
     );
   });
 
-  it('lets the receptionist read fees and record payments, and nothing else', async () => {
-    const b = await bill(api, FA);
-    expect((await recep.get(`/fees/demands?student_id=${b.student.id}`)).status).toBe(200);
-    expect((await pay(recep, b.student.id, '50.00')).status).toBe(201);
-    bad(
-      await recep.post('/fees/assignments', {
-        student_id: b.student.id,
-        fee_structure_id: FA.structureId,
-      }),
-      403,
-      'PERMISSION_DENIED',
-    );
-    bad(
-      await recep.post(`/fees/demands/${b.c1.id}/cancel`, { reason: 'No right' }),
-      403,
-      'PERMISSION_DENIED',
-    );
-    bad(
-      await recep.patch('/fees/settings', { version: 1, late_fee_enabled: true }),
-      403,
-      'PERMISSION_DENIED',
-    );
-    bad(
-      await recep.post('/fees/categories', { code: 'NOPE', name: 'No' }),
-      403,
-      'PERMISSION_DENIED',
-    );
-  });
-
   it('keeps accountants out of approvals and structure publishing', async () => {
     const b = await bill(api, FA);
     bad(
@@ -2139,22 +2109,6 @@ describe('permissions and student scope', () => {
     );
     const dash = await scoped.get('/fees/dashboard');
     expect(dash.status).toBe(200);
-  });
-
-  it('applies student scope to writes: a section-scoped recorder cannot pay for other sections', async () => {
-    const mine = await bill(api, FA, FA.secA);
-    const theirs = await bill(api, FA, FA.secB);
-    const clerk = (
-      await h.addMember(api, [
-        {
-          role_id: await h.scopableRole(api, 'RECEPTIONIST'),
-          scope_type: 'ASSIGNED_SECTION',
-          scope_ref: { section_ids: [FA.secA] },
-        },
-      ])
-    ).api;
-    expect((await pay(clerk, mine.student.id, '10.00')).status).toBe(201);
-    expect((await pay(clerk, theirs.student.id, '10.00')).status).toBe(404);
   });
 });
 

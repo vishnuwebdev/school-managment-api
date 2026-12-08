@@ -23,4 +23,9 @@ export default tseslint.config(
     },
   },
   { files: ['tests/**'], rules: { 'no-restricted-syntax': 'off' } },
+  // server.js is plain JS run by Node; TS files get no-undef turned off by typescript-eslint.
+  {
+    files: ['server.js'],
+    languageOptions: { globals: { process: 'readonly', console: 'readonly', URL: 'readonly' } },
+  },
 );

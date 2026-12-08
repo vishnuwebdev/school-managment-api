@@ -258,7 +258,7 @@ export function studentRoutes(
       method: 'post',
       path: '/guardians',
       summary:
-        'Add a parent without linking a student yet (409 with matches when the phone/email already exists)',
+        'Add a parent for an existing student (student_id and relationship required; 409 with matches when the phone/email already exists)',
       tags: TAG_G,
       access: 'tenant',
       permissions: ['students.guardians.manage'],

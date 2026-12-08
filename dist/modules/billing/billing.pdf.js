@@ -141,8 +141,20 @@ export async function renderInvoice(o) {
         page.drawLine({ start: { x: left, y }, end: { x: right, y }, thickness: 0.5, color: muted });
         y -= 14;
         o.instalments.forEach((it, i) => {
-            page.drawText(`${i + 1}.  Due ${it.due_on}`, { x: left, y, size: 9.5, font: regular, color: ink });
-            page.drawText(safe(regular, it.status), { x: 250, y, size: 9.5, font: regular, color: muted });
+            page.drawText(`${i + 1}.  Due ${it.due_on}`, {
+                x: left,
+                y,
+                size: 9.5,
+                font: regular,
+                color: ink,
+            });
+            page.drawText(safe(regular, it.status), {
+                x: 250,
+                y,
+                size: 9.5,
+                font: regular,
+                color: muted,
+            });
             putRight(money(it.amount_minor), y, 9.5);
             y -= 14;
         });

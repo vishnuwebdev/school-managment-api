@@ -165,7 +165,9 @@ export class SchoolPaymentsService {
         const total = input.amount_minor - discount;
         for (const it of input.instalments)
             if (!isRealDate(it.due_on))
-                throw new ValidationError(`${it.due_on} is not a real date`, { instalments: 'Check the due dates' });
+                throw new ValidationError(`${it.due_on} is not a real date`, {
+                    instalments: 'Check the due dates',
+                });
         const sum = input.instalments.reduce((n, it) => n + it.amount_minor, 0);
         if (sum !== total)
             throw new ValidationError(`The instalments add up to ${rupees(sum)}, but the fee to pay is ${rupees(total)}`, { instalments: `Must add up to ${rupees(total)}` });
@@ -176,7 +178,11 @@ export class SchoolPaymentsService {
     async setUpFee(tenantId, session, input, actor) {
         const fee = this.checkFee(input);
         return this.deps.db.transaction(async (tx) => {
-            const [tenant] = await tx.select().from(tenants).where(eq(tenants.id, tenantId)).for('update');
+            const [tenant] = await tx
+                .select()
+                .from(tenants)
+                .where(eq(tenants.id, tenantId))
+                .for('update');
             if (!tenant)
                 throw new NotFoundError('School');
             const [existing] = await tx
@@ -372,11 +378,11 @@ export class SchoolPaymentsService {
             total_minor: cancelled ? 0 : inv.totalMinor,
             paid_minor: inv.paidMinor,
             pending_minor: pending,
-            overdue_minor: cancelled
-                ? 0
-                : overdue.reduce((n, s) => n + s.amount_minor - s.paid_minor, 0),
+            overdue_minor: cancelled ? 0 : overdue.reduce((n, s) => n + s.amount_minor - s.paid_minor, 0),
             overdue_days: cancelled ? 0 : Math.max(0, ...overdue.map((s) => s.days_late)),
-            next_due: cancelled || !next ? null : { due_on: next.due_on, amount_minor: next.amount_minor - next.paid_minor },
+            next_due: cancelled || !next
+                ? null
+                : { due_on: next.due_on, amount_minor: next.amount_minor - next.paid_minor },
             paid_on: inv.paidAt ? day(inv.paidAt) : null,
             cancelled_reason: cancelled ? inv.voidReason : null,
             instalments,
@@ -492,7 +498,13 @@ export class SchoolPaymentsService {
     /** Every payment received for school fees, newest first. */
     async ledger(opts) {
         const rows = await this.deps.db
-            .select({ p: subscriptionPayments, session: subscriptionInvoices.session, invoiceNumber: subscriptionInvoices.invoiceNumber, schoolName: tenants.name, schoolId: tenants.id })
+            .select({
+            p: subscriptionPayments,
+            session: subscriptionInvoices.session,
+            invoiceNumber: subscriptionInvoices.invoiceNumber,
+            schoolName: tenants.name,
+            schoolId: tenants.id,
+        })
             .from(subscriptionPayments)
             .innerJoin(subscriptionInvoices, eq(subscriptionInvoices.id, subscriptionPayments.invoiceId))
             .innerJoin(tenants, eq(tenants.id, subscriptionPayments.tenantId))

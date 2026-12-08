@@ -34,7 +34,12 @@ describe('calendar events', () => {
     });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     const e = created.body.data;
-    expect(e).toMatchObject({ type: 'MEETING', start_time: '14:00', end_time: '15:00', audience: 'STAFF' });
+    expect(e).toMatchObject({
+      type: 'MEETING',
+      start_time: '14:00',
+      end_time: '15:00',
+      audience: 'STAFF',
+    });
     expect(e.action_link).toBe('MARKS');
 
     const edited = await api.patch(`/calendar/events/${e.id}`, {
@@ -48,9 +53,9 @@ describe('calendar events', () => {
     expect(edited.body.data.start_time).toBeNull();
 
     // Stale version.
-    expect(code(await api.patch(`/calendar/events/${e.id}`, { title: 'X y', version: e.version }))).toBe(
-      'CONFLICT',
-    );
+    expect(
+      code(await api.patch(`/calendar/events/${e.id}`, { title: 'X y', version: e.version })),
+    ).toBe('CONFLICT');
 
     const list = await api.get('/calendar/events?from=2026-10-01&to=2026-10-31&type=MEETING');
     expect(list.body.data.map((x: { id: string }) => x.id)).toContain(e.id);
@@ -78,7 +83,11 @@ describe('calendar events', () => {
     expect(code(await api.post('/calendar/events', { ...base, audience: 'CLASSES' }))).toBe(
       'OPERATION_NOT_ALLOWED',
     );
-    const ok = await api.post('/calendar/events', { ...base, audience: 'CLASSES', class_ids: [classId] });
+    const ok = await api.post('/calendar/events', {
+      ...base,
+      audience: 'CLASSES',
+      class_ids: [classId],
+    });
     expect(ok.status, JSON.stringify(ok.body)).toBe(201);
   });
 
@@ -98,16 +107,36 @@ describe('calendar events', () => {
 
 describe('calendar categories', () => {
   const cat = async (code: string) =>
-    ((await api.get('/calendar/categories')).body.data as { id: string; code: string; closes_school: boolean }[]).find(
-      (c) => c.code === code,
-    )!;
+    (
+      (await api.get('/calendar/categories')).body.data as {
+        id: string;
+        code: string;
+        closes_school: boolean;
+      }[]
+    ).find((c) => c.code === code)!;
 
   it('gives every school the built-in categories with colours', async () => {
-    const list = (await api.get('/calendar/categories')).body.data as { code: string; color: string; closes_school: boolean }[];
+    const list = (await api.get('/calendar/categories')).body.data as {
+      code: string;
+      color: string;
+      closes_school: boolean;
+    }[];
     expect(list.map((c) => c.code)).toEqual(
-      expect.arrayContaining(['HOLIDAY', 'VACATION', 'EXAM', 'SPORTS', 'ACTIVITY', 'OCCASION', 'MEETING', 'INFO']),
+      expect.arrayContaining([
+        'HOLIDAY',
+        'VACATION',
+        'EXAM',
+        'SPORTS',
+        'ACTIVITY',
+        'OCCASION',
+        'MEETING',
+        'INFO',
+      ]),
     );
-    expect(list.find((c) => c.code === 'HOLIDAY')).toMatchObject({ closes_school: true, color: '#F43F5E' });
+    expect(list.find((c) => c.code === 'HOLIDAY')).toMatchObject({
+      closes_school: true,
+      color: '#F43F5E',
+    });
     expect(list.find((c) => c.code === 'SPORTS')).toMatchObject({ closes_school: false });
   });
 
@@ -115,20 +144,34 @@ describe('calendar categories', () => {
     const holiday = await cat('HOLIDAY');
     const exam = await cat('EXAM');
     const day = { start_date: '2026-11-10', end_date: '2026-11-10', audience: 'ALL' };
-    expect((await api.post('/calendar/events', { ...day, category_id: holiday.id, title: 'Diwali' })).status).toBe(201);
-    expect((await api.post('/calendar/events', { ...day, category_id: exam.id, title: 'Make-up test' })).status).toBe(201);
+    expect(
+      (await api.post('/calendar/events', { ...day, category_id: holiday.id, title: 'Diwali' }))
+        .status,
+    ).toBe(201);
+    expect(
+      (await api.post('/calendar/events', { ...day, category_id: exam.id, title: 'Make-up test' }))
+        .status,
+    ).toBe(201);
     const w = await api.get('/calendar/working-days?from=2026-11-10&to=2026-11-10');
     expect(w.body.data.working_days).toBe(0);
     expect(w.body.data.off_days[0]).toMatchObject({ reason: 'HOLIDAY', name: 'Diwali' });
-    const onDay = (await api.get('/calendar/events?from=2026-11-10&to=2026-11-10')).body.data as { title: string }[];
+    const onDay = (await api.get('/calendar/events?from=2026-11-10&to=2026-11-10')).body.data as {
+      title: string;
+    }[];
     expect(onDay.map((e) => e.title)).toEqual(expect.arrayContaining(['Diwali', 'Make-up test']));
   });
 
   it('custom categories, and switching "closes school" changes the day count', async () => {
-    const created = await api.post('/calendar/categories', { name: 'Founders day', color: '#06b6d4', closes_school: false });
+    const created = await api.post('/calendar/categories', {
+      name: 'Founders day',
+      color: '#06b6d4',
+      closes_school: false,
+    });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     expect(created.body.data).toMatchObject({ color: '#06B6D4', is_system: false });
-    expect(code(await api.post('/calendar/categories', { name: 'founders DAY', color: '#06B6D4' }))).toBe('DUPLICATE_RESOURCE');
+    expect(
+      code(await api.post('/calendar/categories', { name: 'founders DAY', color: '#06B6D4' })),
+    ).toBe('DUPLICATE_RESOURCE');
     await api.post('/calendar/events', {
       category_id: created.body.data.id,
       title: 'Founders day',
@@ -136,9 +179,14 @@ describe('calendar categories', () => {
       end_date: '2026-11-17',
       audience: 'ALL',
     });
-    const count = async () => (await api.get('/calendar/working-days?from=2026-11-17&to=2026-11-17')).body.data.working_days;
+    const count = async () =>
+      (await api.get('/calendar/working-days?from=2026-11-17&to=2026-11-17')).body.data
+        .working_days;
     expect(await count()).toBe(1);
-    const upd = await api.patch(`/calendar/categories/${created.body.data.id}`, { closes_school: true, version: created.body.data.version });
+    const upd = await api.patch(`/calendar/categories/${created.body.data.id}`, {
+      closes_school: true,
+      version: created.body.data.version,
+    });
     expect(upd.status, JSON.stringify(upd.body)).toBe(200);
     expect(await count()).toBe(0);
   });

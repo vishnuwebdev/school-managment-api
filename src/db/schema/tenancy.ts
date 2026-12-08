@@ -1,4 +1,5 @@
 import {
+  boolean,
   char,
   index,
   int,
@@ -68,6 +69,10 @@ export const tenantSettings = mysqlTable('tenant_settings', {
   storageLimitMb: int('storage_limit_mb'),
   /** Estimated database size threshold in MB; flags the school on the Usage page. NULL = none. */
   databaseLimitMb: int('database_limit_mb'),
+  /** The super admin lets this school send through its own mail server (5 Dec 2026). */
+  emailOwnServerAllowed: boolean('email_own_server_allowed').notNull().default(false),
+  /** Most emails a day this school may send through the shared server. NULL = no limit. */
+  emailDailyLimit: int('email_daily_limit'),
   version: version(),
   updatedBy: ref('updated_by'),
   createdAt: createdAt(),

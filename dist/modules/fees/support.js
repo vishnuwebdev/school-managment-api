@@ -1,14 +1,14 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
-import { enrollments, feeCategories, feeDemands, feeSettings, feeStructures, OPEN_ENROLLMENT_STATUSES, schoolPayments, studentFeeAssignments, students, tenantSettings, } from "../../db/schema/index.js";
-import { AuthorizationError, BusinessRuleError, NotFoundError, ValidationError, } from "../../shared/errors.js";
-import { hasTenantWideScope, scopesFor, } from "../access/authorization.service.js";
-import { fromMinor, toMinor } from "./money.js";
-export { rows, schoolToday } from "../attendance/support.js";
-export { nextNumber } from "../students/support.js";
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { enrollments, feeCategories, feeDemands, feeSettings, feeStructures, OPEN_ENROLLMENT_STATUSES, schoolPayments, studentFeeAssignments, students, tenantSettings, } from '../../db/schema/index.js';
+import { AuthorizationError, BusinessRuleError, NotFoundError, ValidationError, } from '../../shared/errors.js';
+import { hasTenantWideScope, scopesFor } from '../access/authorization.service.js';
+import { fromMinor, toMinor } from './money.js';
+export { rows, schoolToday } from '../attendance/support.js';
+export { nextNumber } from '../students/support.js';
 const OPEN = [...OPEN_ENROLLMENT_STATUSES];
-export function validationIssue(path, message, code = "custom") {
-    return new ValidationError("The request is invalid", {
-        location: "body",
+export function validationIssue(path, message, code = 'custom') {
+    return new ValidationError('The request is invalid', {
+        location: 'body',
         issues: [{ path, code, message }],
     });
 }
@@ -17,15 +17,12 @@ export const staleVersion = (have, sent) => sent !== undefined && have !== sent;
 export const isDeadlock = (err) => {
     let cur = err;
     for (let i = 0; i < 4 && cur; i++) {
-        if (typeof cur === "object" && cur !== null && "code" in cur) {
+        if (typeof cur === 'object' && cur !== null && 'code' in cur) {
             const c = cur.code;
-            if (c === "ER_LOCK_DEADLOCK" || c === "ER_LOCK_WAIT_TIMEOUT")
+            if (c === 'ER_LOCK_DEADLOCK' || c === 'ER_LOCK_WAIT_TIMEOUT')
                 return true;
         }
-        cur =
-            typeof cur === "object" && cur !== null
-                ? cur.cause
-                : undefined;
+        cur = typeof cur === 'object' && cur !== null ? cur.cause : undefined;
     }
     return false;
 };
@@ -48,16 +45,16 @@ export async function schoolTimezone(ex, tenantId) {
         .select({ tz: tenantSettings.timezone })
         .from(tenantSettings)
         .where(eq(tenantSettings.tenantId, tenantId));
-    return s?.tz ?? "UTC";
+    return s?.tz ?? 'UTC';
 }
 /** Calendar date of an instant in a time zone (falls back to UTC). */
 export function dateInZone(tz, d) {
     try {
-        return new Intl.DateTimeFormat("en-CA", {
+        return new Intl.DateTimeFormat('en-CA', {
             timeZone: tz,
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
         }).format(d);
     }
     catch {
@@ -66,9 +63,7 @@ export function dateInZone(tz, d) {
 }
 const DAY_MS = 86_400_000;
 export const daysBetween = (from, to) => Math.floor((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
-export const addDaysIso = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS)
-    .toISOString()
-    .slice(0, 10);
+export const addDaysIso = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 // ---- settings ---------------------------------------------------------------------------------
 const ready = new Set();
 /**
@@ -86,7 +81,7 @@ export async function ensureSettings(db, tenantId) {
                 .where(eq(tenantSettings.tenantId, tenantId));
             await db
                 .insert(feeSettings)
-                .values({ tenantId, currency: ts?.currency ?? "INR" })
+                .values({ tenantId, currency: ts?.currency ?? 'INR' })
                 .onDuplicateKeyUpdate({
                 set: { tenantId: sql `${feeSettings.tenantId}` },
             });
@@ -101,13 +96,10 @@ export async function ensureSettings(db, tenantId) {
     }
 }
 export async function readSettings(ex, tenantId, lock = false) {
-    const q = ex
-        .select()
-        .from(feeSettings)
-        .where(eq(feeSettings.tenantId, tenantId));
+    const q = ex.select().from(feeSettings).where(eq(feeSettings.tenantId, tenantId));
     const [row] = await (lock ? q.for(lock) : q);
     if (!row)
-        throw new Error("Fee settings missing: ensureSettings must run first");
+        throw new Error('Fee settings missing: ensureSettings must run first');
     return row;
 }
 export const settingsPresent = (s) => ({
@@ -136,8 +128,8 @@ export function feeScope(principal, permission, cols) {
     if (hasTenantWideScope(principal, permission))
         return undefined;
     const grants = scopesFor(principal, permission);
-    const sectionIds = grants.flatMap((g) => g.type === "ASSIGNED_SECTION" ? (g.ref?.section_ids ?? []) : []);
-    const classIds = grants.flatMap((g) => g.type === "ASSIGNED_CLASS" ? (g.ref?.class_ids ?? []) : []);
+    const sectionIds = grants.flatMap((g) => g.type === 'ASSIGNED_SECTION' ? (g.ref?.section_ids ?? []) : []);
+    const classIds = grants.flatMap((g) => g.type === 'ASSIGNED_CLASS' ? (g.ref?.class_ids ?? []) : []);
     const placement = [];
     if (sectionIds.length)
         placement.push(inArray(enrollments.sectionId, sectionIds));
@@ -150,9 +142,9 @@ export function feeScope(principal, permission, cols) {
 /** Whole-school operations (settings, structure lifecycle, bulk jobs) need a tenant-wide grant. */
 export function requireWide(principal, permission) {
     if (!hasTenantWideScope(principal, permission))
-        throw new AuthorizationError("PERMISSION_DENIED", "This operation needs school-wide access to fees", { permission });
+        throw new AuthorizationError('PERMISSION_DENIED', 'This operation needs school-wide access to fees', { permission });
 }
-export const separationOfDuties = (what) => new AuthorizationError("PERMISSION_DENIED", `${what} must be done by someone other than the person who requested it`, { reason: "SEPARATION_OF_DUTIES" });
+export const separationOfDuties = (what) => new AuthorizationError('PERMISSION_DENIED', `${what} must be done by someone other than the person who requested it`, { reason: 'SEPARATION_OF_DUTIES' });
 export const moneyOf = (d) => ({
     original: toMinor(d.originalAmount),
     discount: toMinor(d.discountAmount),
@@ -173,26 +165,26 @@ export const netBeforeLate = (m) => m.original - m.discount - m.concession - m.w
  * by adjustments, nothing collected).
  */
 export function statusAfter(d, m, today) {
-    if (d.status === "DRAFT" || d.status === "CANCELLED")
+    if (d.status === 'DRAFT' || d.status === 'CANCELLED')
         return d.status;
     const out = outstandingOfMoney(m);
     if (out <= 0n) {
         if (m.writtenOff > 0n)
-            return "WRITTEN_OFF";
-        return m.paid > 0n ? "PAID" : "WAIVED";
+            return 'WRITTEN_OFF';
+        return m.paid > 0n ? 'PAID' : 'WAIVED';
     }
     if (d.dueDate < today)
-        return "OVERDUE";
-    return m.paid > 0n ? "PARTIALLY_PAID" : "ISSUED";
+        return 'OVERDUE';
+    return m.paid > 0n ? 'PARTIALLY_PAID' : 'ISSUED';
 }
 const AMOUNT_COLUMNS = {
-    original: "originalAmount",
-    discount: "discountAmount",
-    concession: "concessionAmount",
-    waiver: "waiverAmount",
-    late: "lateFeeAmount",
-    paid: "paidAmount",
-    writtenOff: "writtenOffAmount",
+    original: 'originalAmount',
+    discount: 'discountAmount',
+    concession: 'concessionAmount',
+    waiver: 'waiverAmount',
+    late: 'lateFeeAmount',
+    paid: 'paidAmount',
+    writtenOff: 'writtenOffAmount',
 };
 /**
  * The only writer of a demand's balance columns: applies the new amounts, recomputes `final_amount`
@@ -204,10 +196,9 @@ export async function writeDemand(tx, before, next, o) {
     for (const [k, col] of Object.entries(AMOUNT_COLUMNS))
         set[col] = fromMinor(m[k]);
     set.finalAmount = fromMinor(finalOf(m));
-    const to = o.status ??
-        statusAfter({ status: before.status, dueDate: before.dueDate }, m, o.today);
+    const to = o.status ?? statusAfter({ status: before.status, dueDate: before.dueDate }, m, o.today);
     set.status = to;
-    const settled = outstandingOfMoney(m) <= 0n && to !== "DRAFT" && to !== "CANCELLED";
+    const settled = outstandingOfMoney(m) <= 0n && to !== 'DRAFT' && to !== 'CANCELLED';
     set.settledAt = settled ? (before.settledAt ?? o.now) : null;
     set.version = before.version + 1;
     await tx
@@ -225,7 +216,7 @@ export const effectiveStatusSql = (today) => sql `(case when ${feeDemands.status
 /** Outstanding of an issued demand, in SQL (DECIMAL arithmetic is exact in MySQL). */
 export const outstandingSql = sql `(${feeDemands.finalAmount} - ${feeDemands.paidAmount} - ${feeDemands.writtenOffAmount})`;
 /** Demands that are owed: issued and not yet settled or closed (before the overdue overlay). */
-export const OWED_STATUSES = ["ISSUED", "PARTIALLY_PAID", "OVERDUE"];
+export const OWED_STATUSES = ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'];
 export const inOwed = sql `${feeDemands.status} in ('ISSUED','PARTIALLY_PAID','OVERDUE')`;
 // ---- loaders --------------------------------------------------------------------------------------------
 /** A demand the principal may access for `permission`, or 404. */
@@ -236,7 +227,7 @@ export async function loadDemand(ex, tenantId, id, principal, permission, lock) 
         .where(and(eq(feeDemands.id, id), eq(feeDemands.tenantId, tenantId), feeScope(principal, permission, feeDemands)));
     const [row] = await (lock ? q.for(lock) : q);
     if (!row)
-        throw new NotFoundError("Fee invoice");
+        throw new NotFoundError('Fee invoice');
     return row;
 }
 export async function loadPayment(ex, tenantId, id, principal, permission, lock) {
@@ -246,7 +237,7 @@ export async function loadPayment(ex, tenantId, id, principal, permission, lock)
         .where(and(eq(schoolPayments.id, id), eq(schoolPayments.tenantId, tenantId), feeScope(principal, permission, schoolPayments)));
     const [row] = await (lock ? q.for(lock) : q);
     if (!row)
-        throw new NotFoundError("Payment");
+        throw new NotFoundError('Payment');
     return row;
 }
 export async function loadAssignment(ex, tenantId, id, principal, permission, lock) {
@@ -256,7 +247,7 @@ export async function loadAssignment(ex, tenantId, id, principal, permission, lo
         .where(and(eq(studentFeeAssignments.id, id), eq(studentFeeAssignments.tenantId, tenantId), feeScope(principal, permission, studentFeeAssignments)));
     const [row] = await (lock ? q.for(lock) : q);
     if (!row)
-        throw new NotFoundError("Fee assignment");
+        throw new NotFoundError('Fee assignment');
     return row;
 }
 export async function loadStructure(ex, tenantId, id, lock) {
@@ -266,7 +257,7 @@ export async function loadStructure(ex, tenantId, id, lock) {
         .where(and(eq(feeStructures.id, id), eq(feeStructures.tenantId, tenantId)));
     const [row] = await (lock ? q.for(lock) : q);
     if (!row)
-        throw new NotFoundError("Fee structure");
+        throw new NotFoundError('Fee structure');
     return row;
 }
 export async function loadCategory(ex, tenantId, id, lock) {
@@ -276,7 +267,7 @@ export async function loadCategory(ex, tenantId, id, lock) {
         .where(and(eq(feeCategories.id, id), eq(feeCategories.tenantId, tenantId)));
     const [row] = await (lock ? q.for(lock) : q);
     if (!row)
-        throw new NotFoundError("Fee category");
+        throw new NotFoundError('Fee category');
     return row;
 }
 /** Locks the given demands in id order (the global lock order), returning them keyed by id. */
@@ -289,12 +280,12 @@ export async function lockDemands(tx, tenantId, ids) {
         .from(feeDemands)
         .where(and(eq(feeDemands.tenantId, tenantId), inArray(feeDemands.id, ids)))
         .orderBy(feeDemands.id)
-        .for("update");
+        .for('update');
     for (const r of found)
         out.set(r.id, r);
     return out;
 }
-export const businessRule = (reason, message, extra = {}, code = "INVALID_STATE") => new BusinessRuleError(code, message, { reason, ...extra });
+export const businessRule = (reason, message, extra = {}, code = 'INVALID_STATE') => new BusinessRuleError(code, message, { reason, ...extra });
 // ---- presenters --------------------------------------------------------------------------------------------
 export const iso = (d) => d?.toISOString() ?? null;
 export const presentCategory = (c) => ({
@@ -330,9 +321,7 @@ export const presentStructure = (s, extra = {}) => ({
     description: s.description,
     version_no: s.versionNo,
     academic_year: extra.year ?? { id: s.academicYearId },
-    academic_class: s.academicClassId
-        ? (extra.klass ?? { id: s.academicClassId })
-        : null,
+    academic_class: s.academicClassId ? (extra.klass ?? { id: s.academicClassId }) : null,
     academic_section_id: s.academicSectionId,
     currency: s.currency,
     status: s.status,
@@ -352,7 +341,7 @@ export const presentStructure = (s, extra = {}) => ({
 export const studentMini = (s) => ({
     id: s.id,
     student_number: s.studentNumber,
-    full_name: [s.firstName, s.middleName, s.lastName].filter(Boolean).join(" "),
+    full_name: [s.firstName, s.middleName, s.lastName].filter(Boolean).join(' '),
 });
 /** Loads student summaries for a set of ids (tenant filtered). */
 export async function studentMinis(ex, tenantId, ids) {
@@ -389,10 +378,8 @@ export const presentAssignment = (a, extra = {}) => ({
 });
 export function presentDemand(d, today, extra = {}) {
     const m = moneyOf(d);
-    const out = d.status === "CANCELLED" ? 0n : outstandingOfMoney(m);
-    const overdue = (d.status === "ISSUED" ||
-        d.status === "PARTIALLY_PAID" ||
-        d.status === "OVERDUE") &&
+    const out = d.status === 'CANCELLED' ? 0n : outstandingOfMoney(m);
+    const overdue = (d.status === 'ISSUED' || d.status === 'PARTIALLY_PAID' || d.status === 'OVERDUE') &&
         out > 0n &&
         d.dueDate < today;
     return {
@@ -418,7 +405,7 @@ export function presentDemand(d, today, extra = {}) {
         written_off_amount: d.writtenOffAmount,
         outstanding_amount: fromMinor(out),
         due_date: d.dueDate,
-        status: overdue ? "OVERDUE" : d.status,
+        status: overdue ? 'OVERDUE' : d.status,
         is_overdue: overdue,
         days_overdue: overdue ? daysBetween(d.dueDate, today) : 0,
         issued_at: iso(d.issuedAt),

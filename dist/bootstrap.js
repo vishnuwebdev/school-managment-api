@@ -2,6 +2,8 @@ import { loadEnv } from './config/env.js';
 import { createDatabase } from './db/client.js';
 import { RedisCache, noCache } from './infrastructure/cache.js';
 import { ConsoleMailer, MemoryMailer } from './infrastructure/mail/mailer.js';
+import { SmtpMailer } from './infrastructure/mail/smtp.js';
+import { MailSettingsStore } from './modules/email/settings.js';
 import { createStorage } from './infrastructure/storage/storage.js';
 import { createRedis } from './infrastructure/redis.js';
 import { createLogger } from './shared/logger.js';
@@ -20,7 +22,9 @@ export function createDeps(overrides = {}) {
     const mailer = overrides.mailer ??
         (env.MAIL_DRIVER === 'memory'
             ? new MemoryMailer()
-            : new ConsoleMailer(log, env.MAIL_FROM, env.NODE_ENV === 'development'));
+            : env.MAIL_DRIVER === 'smtp'
+                ? new SmtpMailer((owner) => new MailSettingsStore({ db, env }, owner).loadSmtpConfig(), log)
+                : new ConsoleMailer(log, env.MAIL_FROM, env.NODE_ENV === 'development'));
     return {
         env,
         db,

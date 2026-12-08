@@ -42,3 +42,16 @@ export async function reachableClassIds(db, c, permission) {
     }
     return [...out];
 }
+export async function reachOf(db, c, permission) {
+    const classes = await reachableClassIds(db, c, permission);
+    if (classes === null)
+        return null;
+    const { sectionIds, classIds } = grants(c.principal, permission);
+    return {
+        classes: new Set(classes),
+        wholeClasses: new Set(classIds),
+        sections: new Set(sectionIds),
+    };
+}
+/** Whether a student placed in this class / section is within reach. */
+export const inReach = (r, classId, sectionId) => !r || r.wholeClasses.has(classId) || (sectionId !== null && r.sections.has(sectionId));

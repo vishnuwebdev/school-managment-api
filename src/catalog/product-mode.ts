@@ -16,10 +16,14 @@ import type { Env } from '../config/env.js';
  */
 export const isSimpleMode = (env: Pick<Env, 'PRODUCT_MODE'>) => env.PRODUCT_MODE !== 'full';
 
-/** The two per-school app switches and the feature each one turns on. */
+/**
+ * The per-school switches and the feature each one turns on. Off until the Super Admin switches
+ * it on. `email` is not an app: it is held back from schools until the module is finished.
+ */
 export const APP_FEATURES = {
   teacher_app: 'teachers.mobile_app',
   parent_app: 'parent_portal',
+  email: 'email',
 } as const;
 export type AppSwitch = keyof typeof APP_FEATURES;
 

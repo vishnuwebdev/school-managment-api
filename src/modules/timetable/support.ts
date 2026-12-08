@@ -33,7 +33,8 @@ export const DAY_NAMES = [
   'Saturday',
   'Sunday',
 ] as const;
-export const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5];
+/** Monday to Saturday, the same default as the school profile's working days. */
+export const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5, 6];
 
 /** MySQL TIME 'HH:MM:SS' → 'HH:MM'. */
 export const hhmm = (t: string) => t.slice(0, 5);

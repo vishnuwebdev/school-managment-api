@@ -5,8 +5,11 @@
 // Local development is unchanged: `npm run dev` / `./start-api.sh`.
 import { existsSync } from 'node:fs';
 
-const useDist = process.env.USE_DIST === '1' && existsSync(new URL('./dist/server.js', import.meta.url));
-console.log(`[api] starting from ${useDist ? 'dist/server.js' : 'src/server.ts (tsx)'}, PORT=${process.env.PORT ?? '(not set, 4000)'}`);
+const useDist =
+  process.env.USE_DIST === '1' && existsSync(new URL('./dist/server.js', import.meta.url));
+console.log(
+  `[api] starting from ${useDist ? 'dist/server.js' : 'src/server.ts (tsx)'}, PORT=${process.env.PORT ?? '(not set, 4000)'}`,
+);
 
 try {
   if (useDist) {

@@ -653,33 +653,51 @@ describe('tenant isolation', () => {
   });
 });
 
-describe('parents (standalone guardians)', () => {
-  it('adds a parent without a child, warns about duplicates, and stores preferences', async () => {
+describe('parents (added from the Guardians page)', () => {
+  it('needs an existing student, links them, warns about duplicates, and stores preferences', async () => {
+    const kid = await newStudent('Solo');
     const phone = `+91 9${Math.floor(1e8 + Math.random() * 8e8)}`;
+    const base = { first_name: 'Solo', last_name: uniq('Parent'), phone };
+
+    // No student, or a student that does not exist: refused, nothing stored.
+    expect((await api.post('/guardians', base)).status).toBe(422);
+    const ghost = await api.post('/guardians', {
+      ...base,
+      student_id: '00000000-0000-7000-8000-000000000000',
+      relationship_type: 'PARENT',
+    });
+    expect(ghost.status).toBe(404);
+    expect(
+      (await api.get(`/guardians?search=${encodeURIComponent(base.last_name)}`)).body.data,
+    ).toHaveLength(0);
+
     const made = await api.post('/guardians', {
-      first_name: 'Solo',
-      last_name: uniq('Parent'),
-      phone,
+      ...base,
+      student_id: kid.id,
+      relationship_type: 'PARENT',
       preferred_channel: 'WHATSAPP',
       notify_sms: false,
     });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
-    expect(made.body.data.students).toEqual([]);
+    expect(made.body.data.students).toHaveLength(1);
+    expect(made.body.data.students[0].student_id).toBe(kid.id);
     expect(made.body.data.preferred_channel).toBe('WHATSAPP');
     expect(made.body.data.notify_sms).toBe(false);
 
     // Same phone again: refused with the matching parent, unless confirmed.
-    const dup = await api.post('/guardians', { first_name: 'Other', last_name: 'Person', phone });
-    expect(dup.status).toBe(409);
-    expect(code(dup)).toBe('DUPLICATE_RESOURCE');
-    expect(dup.body.error.details.matches[0].id).toBe(made.body.data.id);
-    const forced = await api.post('/guardians', {
+    const other = {
       first_name: 'Other',
       last_name: 'Person',
       phone,
-      confirm_duplicate: true,
-    });
-    expect(forced.status).toBe(201);
+      student_id: kid.id,
+      relationship_type: 'GUARDIAN',
+    };
+    const dup = await api.post('/guardians', other);
+    expect(dup.status).toBe(409);
+    expect(code(dup)).toBe('DUPLICATE_RESOURCE');
+    expect(dup.body.error.details.matches[0].id).toBe(made.body.data.id);
+    const forced = await api.post('/guardians', { ...other, confirm_duplicate: true });
+    expect(forced.status, JSON.stringify(forced.body)).toBe(201);
 
     const upd = await api.patch(`/guardians/${made.body.data.id}`, {
       version: made.body.data.version,

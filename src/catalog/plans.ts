@@ -23,6 +23,7 @@ const BASE_STARTER: FeatureCode[] = [
   'teachers.mobile_app',
   'attendance',
   'communication',
+  'email',
   'reports',
 ];
 /**

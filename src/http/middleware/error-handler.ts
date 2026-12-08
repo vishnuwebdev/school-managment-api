@@ -97,7 +97,11 @@ export function errorHandler(log: Logger): ErrorRequestHandler {
 
 /** The table name when [err] (or its cause, as Drizzle wraps driver errors) is MySQL ER_NO_SUCH_TABLE. */
 function missingTable(err: unknown): string | null {
-  for (let e = err, depth = 0; e && typeof e === 'object' && depth < 4; e = (e as { cause?: unknown }).cause, depth++) {
+  for (
+    let e = err, depth = 0;
+    e && typeof e === 'object' && depth < 4;
+    e = (e as { cause?: unknown }).cause, depth++
+  ) {
     const x = e as { code?: unknown; sqlMessage?: unknown; message?: unknown };
     if (x.code === 'ER_NO_SUCH_TABLE') {
       const text = String(x.sqlMessage ?? x.message ?? '');

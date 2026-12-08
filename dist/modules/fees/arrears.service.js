@@ -14,7 +14,7 @@ const ESCALATE = 'fees.arrears.escalate';
 export const LADDER_DAYS = { FIRST_REMINDER: 14, SECOND_REMINDER: 45 };
 /** A longer plan needs the finance committee (a holder of fees.arrears.escalate). */
 export const MAX_PLAN_INSTALMENTS = 6;
-/** The next ladder step for a ltudent. Pure, so the rules can be tested without a database. */
+/** The next ladder step for a student. Pure, so the rules can be tested without a database. */
 export function nextStep(days, last, onPlan) {
     if (onPlan)
         return 'PLAN';
@@ -294,12 +294,12 @@ export class ArrearsService {
         await loadStudent(this.db, c.tenantId, studentId, c.principal, 'fees.read');
         const [o] = await this.overdueByStudent(this.db, c.tenantId, today, { studentId });
         if (!o)
-            throw businessRule('NOTHING_OVERDUE', 'This ltudent has no overdue fees, so there is nothing to follow up', {}, 'OPERATION_NOT_ALLOWED');
+            throw businessRule('NOTHING_OVERDUE', 'This student has no overdue fees, so there is nothing to follow up', {}, 'OPERATION_NOT_ALLOWED');
         const last = (await this.lastStages(this.db, c.tenantId, [o])).get(studentId)?.stage ?? null;
         const have = last ? REMINDER_STAGE.indexOf(last) : -1;
         if (REMINDER_STAGE.indexOf(input.stage) !== have + 1)
             throw businessRule('OUT_OF_ORDER', have + 1 >= REMINDER_STAGE.length
-                ? 'Every step of the ladder has already been taken for this ltudent'
+                ? 'Every step of the ladder has already been taken for this student'
                 : `The next step is ${REMINDER_STAGE[have + 1].replaceAll('_', ' ').toLowerCase()}`, { last_stage: last, next_stage: REMINDER_STAGE[have + 1] ?? null }, 'OPERATION_NOT_ALLOWED');
         const id = await this.db.transaction((tx) => this.writeReminder(tx, c, o, input.stage, today, input.note ?? null, false));
         return { id, student_id: studentId, stage: input.stage };
@@ -339,7 +339,7 @@ export class ArrearsService {
             out.set(p.studentId, p);
         return out;
     }
-    /** Net amount allocated to a ltudent's fees since the plan was agreed (an instant, so time zones cannot shift it). */
+    /** Net amount allocated to a student's fees since the plan was agreed (an instant, so time zones cannot shift it). */
     async paidSince(ex, tenantId, studentId, since) {
         const [r] = await ex
             .select({
@@ -453,12 +453,12 @@ export class ArrearsService {
                 .from(feePaymentPlans)
                 .where(and(eq(feePaymentPlans.tenantId, c.tenantId), eq(feePaymentPlans.studentId, input.student_id), eq(feePaymentPlans.status, 'ACTIVE')));
             if (existing)
-                throw businessRule('PLAN_ALREADY_ACTIVE', 'This ltudent already has an active payment plan. Cancel it before creating another.', { plan_id: existing.id }, 'OPERATION_NOT_ALLOWED');
+                throw businessRule('PLAN_ALREADY_ACTIVE', 'This student already has an active payment plan. Cancel it before creating another.', { plan_id: existing.id }, 'OPERATION_NOT_ALLOWED');
             const [o] = await this.overdueByStudent(tx, c.tenantId, today, {
                 studentId: input.student_id,
             });
             if (!o)
-                throw businessRule('NOTHING_OVERDUE', 'This ltudent has no overdue fees to put on a plan', {}, 'OPERATION_NOT_ALLOWED');
+                throw businessRule('NOTHING_OVERDUE', 'This student has no overdue fees to put on a plan', {}, 'OPERATION_NOT_ALLOWED');
             if (total > o.outstanding)
                 throw businessRule('PLAN_EXCEEDS_ARREARS', 'The instalments add up to more than the overdue amount', { overdue_amount: fromMinor(o.outstanding), plan_total: fromMinor(total) }, 'OPERATION_NOT_ALLOWED');
             const id = uuidv7();

@@ -59,7 +59,7 @@ export class TimetableConfigService {
   }
 
   /**
-   * Idempotent, concurrency-safe creation of the school's settings row (Mon–Fri).
+   * Idempotent, concurrency-safe creation of the school's settings row (Mon–Sat).
    * Runs on every timetable path, BEFORE the caller opens its transaction.
    */
   async ensureSettings(tenantId: string): Promise<void> {

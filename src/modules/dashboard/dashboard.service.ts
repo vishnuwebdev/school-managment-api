@@ -202,7 +202,11 @@ export class DashboardService {
     const pick = (state: string) =>
       t.sections
         .filter((x) => x.state === state)
-        .map((x) => ({ section_id: String(x.section.id), label: label(x), session_id: x.session_id }));
+        .map((x) => ({
+          section_id: String(x.section.id),
+          label: label(x),
+          session_id: x.session_id,
+        }));
     const todayPoint = trend.find((p) => p.date === today);
     return {
       ...empty,
@@ -258,7 +262,7 @@ export class DashboardService {
         ),
       ]);
       const months: string[] = [];
-      for (let m = year.startDate.slice(0, 7); m <= to.slice(0, 7); ) {
+      for (let m = year.startDate.slice(0, 7); m <= to.slice(0, 7);) {
         months.push(m);
         const [y, mm] = m.split('-').map(Number) as [number, number];
         m = mm === 12 ? `${y + 1}-01` : `${y}-${String(mm + 1).padStart(2, '0')}`;
@@ -307,7 +311,9 @@ export class DashboardService {
   private async examsPart(c: Caller, today: string, yearId: string) {
     const list = await this.s.exams.list(c.tenantId, { year_id: yearId });
     const marking = list
-      .filter((e) => !e.by_teacher && e.stage === 'MARKING' && (!e.start_date || e.start_date <= today))
+      .filter(
+        (e) => !e.by_teacher && e.stage === 'MARKING' && (!e.start_date || e.start_date <= today),
+      )
       .sort((a, b) => (b.start_date ?? '').localeCompare(a.start_date ?? ''));
     const current = marking[0];
     if (!current) return { current: null, marking_count: 0 };

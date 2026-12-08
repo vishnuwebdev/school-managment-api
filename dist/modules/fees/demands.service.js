@@ -341,7 +341,7 @@ export class DemandService {
         const m = moneyOf(d);
         if (outstandingOfMoney(m) <= 0n)
             return 'NOT_ELIGIBLE';
-        // A ltudent on an agreed payment plan is not charged late fees while the plan is honoured.
+        // A student on an agreed payment plan is not charged late fees while the plan is honoured.
         const [plan] = await tx
             .select({ id: feePaymentPlans.id })
             .from(feePaymentPlans)
@@ -385,7 +385,7 @@ export class DemandService {
             const today = await schoolToday(tx, c.tenantId, this.deps.clock);
             const r = await this.applyLateFeeLocked(tx, c, d, settings, today, this.deps.clock.now());
             if (r === 'ON_PLAN')
-                throw businessRule('ON_PAYMENT_PLAN', 'This ltudent is on an active payment plan, so no late fee is charged', {}, 'OPERATION_NOT_ALLOWED');
+                throw businessRule('ON_PAYMENT_PLAN', 'This student is on an active payment plan, so no late fee is charged', {}, 'OPERATION_NOT_ALLOWED');
             if (r === 'NOT_ELIGIBLE')
                 throw businessRule('NOT_YET_LATE', 'This invoice has no late fee yet (not past due plus the grace period, or nothing outstanding)', { due_date: d.dueDate, grace_days: settings.lateFeeGraceDays }, 'OPERATION_NOT_ALLOWED');
         });
@@ -427,6 +427,8 @@ export class DemandService {
                 }
                 else if (r === 'UNCHANGED')
                     out.unchanged++;
+                else if (r === 'ON_PLAN')
+                    out.on_payment_plan++;
                 else
                     out.not_eligible++;
             }

@@ -511,7 +511,7 @@ export class DemandService {
       return 'NOT_ELIGIBLE';
     const m = moneyOf(d);
     if (outstandingOfMoney(m) <= 0n) return 'NOT_ELIGIBLE';
-    // A ltudent on an agreed payment plan is not charged late fees while the plan is honoured.
+    // A student on an agreed payment plan is not charged late fees while the plan is honoured.
     const [plan] = await tx
       .select({ id: feePaymentPlans.id })
       .from(feePaymentPlans)
@@ -571,7 +571,7 @@ export class DemandService {
       if (r === 'ON_PLAN')
         throw businessRule(
           'ON_PAYMENT_PLAN',
-          'This ltudent is on an active payment plan, so no late fee is charged',
+          'This student is on an active payment plan, so no late fee is charged',
           {},
           'OPERATION_NOT_ALLOWED',
         );
@@ -636,6 +636,7 @@ export class DemandService {
           out.applied++;
           out.demand_ids.push(id);
         } else if (r === 'UNCHANGED') out.unchanged++;
+        else if (r === 'ON_PLAN') out.on_payment_plan++;
         else out.not_eligible++;
       }
     });

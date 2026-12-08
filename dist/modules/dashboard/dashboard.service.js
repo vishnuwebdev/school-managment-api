@@ -155,7 +155,11 @@ export class DashboardService {
             : x.class.name;
         const pick = (state) => t.sections
             .filter((x) => x.state === state)
-            .map((x) => ({ section_id: String(x.section.id), label: label(x), session_id: x.session_id }));
+            .map((x) => ({
+            section_id: String(x.section.id),
+            label: label(x),
+            session_id: x.session_id,
+        }));
         const todayPoint = trend.find((p) => p.date === today);
         return {
             ...empty,

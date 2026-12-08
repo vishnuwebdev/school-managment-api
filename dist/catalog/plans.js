@@ -7,6 +7,7 @@ const BASE_STARTER = [
     'teachers.mobile_app',
     'attendance',
     'communication',
+    'email',
     'reports',
 ];
 /**

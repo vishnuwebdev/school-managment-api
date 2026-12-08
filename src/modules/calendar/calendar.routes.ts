@@ -21,7 +21,11 @@ const tid = (req: Request) => req.ctx.tenant!.tenantId;
 const READ = ['academics.read'];
 const MANAGE = ['academics.manage'];
 
-const subjectOf = (q: { for: 'staff' | 'students'; class_id?: string; section_id?: string }): CalendarSubject =>
+const subjectOf = (q: {
+  for: 'staff' | 'students';
+  class_id?: string;
+  section_id?: string;
+}): CalendarSubject =>
   q.class_id
     ? { kind: 'class', classId: q.class_id, ...(q.section_id ? { sectionId: q.section_id } : {}) }
     : q.for === 'students'
@@ -49,14 +53,17 @@ export function calendarRoutes(svc: CalendarService) {
       access: 'tenant',
       permissions: MANAGE,
       body: UpdateCalendarSettingsBody,
-      handler: async ({ body, req }) => ({ data: await svc.updateSettings(tid(req), body, actorFrom(req.ctx)) }),
+      handler: async ({ body, req }) => ({
+        data: await svc.updateSettings(tid(req), body, actorFrom(req.ctx)),
+      }),
     }),
 
     // ---- categories
     defineRoute({
       method: 'get',
       path: '/calendar/categories',
-      summary: 'Calendar categories (built-in and the school’s own), with colours and whether they close the school',
+      summary:
+        'Calendar categories (built-in and the school’s own), with colours and whether they close the school',
       tags: TAG,
       access: 'tenant',
       permissions: READ,
@@ -71,12 +78,15 @@ export function calendarRoutes(svc: CalendarService) {
       permissions: MANAGE,
       body: CreateCategoryBody,
       status: 201,
-      handler: async ({ body, req }) => ({ data: await svc.createCategory(tid(req), body, actorFrom(req.ctx)) }),
+      handler: async ({ body, req }) => ({
+        data: await svc.createCategory(tid(req), body, actorFrom(req.ctx)),
+      }),
     }),
     defineRoute({
       method: 'patch',
       path: '/calendar/categories/:id',
-      summary: 'Rename, recolour, switch off a category or change whether it closes the school (open leave is recounted)',
+      summary:
+        'Rename, recolour, switch off a category or change whether it closes the school (open leave is recounted)',
       tags: TAG,
       access: 'tenant',
       permissions: MANAGE,
@@ -101,13 +111,16 @@ export function calendarRoutes(svc: CalendarService) {
     defineRoute({
       method: 'post',
       path: '/calendar/events',
-      summary: 'Add a calendar entry. In a school-closing category, overlapping leave is recounted.',
+      summary:
+        'Add a calendar entry. In a school-closing category, overlapping leave is recounted.',
       tags: TAG,
       access: 'tenant',
       permissions: MANAGE,
       body: CreateEventBody,
       status: 201,
-      handler: async ({ body, req }) => ({ data: await svc.createEvent(tid(req), body, actorFrom(req.ctx)) }),
+      handler: async ({ body, req }) => ({
+        data: await svc.createEvent(tid(req), body, actorFrom(req.ctx)),
+      }),
     }),
     defineRoute({
       method: 'patch',
@@ -132,7 +145,13 @@ export function calendarRoutes(svc: CalendarService) {
       params: IdParams,
       body: CancelEventBody,
       handler: async ({ params, body, req }) => ({
-        data: await svc.cancelEvent(tid(req), params.id, body.version, body.reason, actorFrom(req.ctx)),
+        data: await svc.cancelEvent(
+          tid(req),
+          params.id,
+          body.version,
+          body.reason,
+          actorFrom(req.ctx),
+        ),
       }),
     }),
     defineRoute({

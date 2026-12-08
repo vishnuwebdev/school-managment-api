@@ -68,7 +68,13 @@ const LEGACY_TYPE_CODE: Record<string, string> = {
 
 /** The type the teacher app (built before categories) understands. */
 const legacyType = (c: CategoryRow) =>
-  c.closesSchool ? 'HOLIDAY' : c.code === 'EXAM' ? 'EXAM' : c.code === 'MEETING' ? 'MEETING' : 'EVENT';
+  c.closesSchool
+    ? 'HOLIDAY'
+    : c.code === 'EXAM'
+      ? 'EXAM'
+      : c.code === 'MEETING'
+        ? 'MEETING'
+        : 'EVENT';
 
 /** MySQL TIME comes back as HH:MM:SS; the API speaks HH:MM. */
 const hhmm = (t: string | null) => (t ? t.slice(0, 5) : null);
@@ -155,7 +161,13 @@ export class CalendarService {
     this.listeners.push(l);
   }
 
-  private async notify(tx: Executor, tenantId: string, range: { from: string; to: string } | 'all', note: string, actor: Actor) {
+  private async notify(
+    tx: Executor,
+    tenantId: string,
+    range: { from: string; to: string } | 'all',
+    note: string,
+    actor: Actor,
+  ) {
     let n = 0;
     for (const l of this.listeners) n += await l(tx, tenantId, range, note, actor);
     return n;
@@ -163,8 +175,14 @@ export class CalendarService {
 
   // ---- weekly off days -------------------------------------------------------------------------------
 
-  async settings(tenantId: string, ex: Executor = this.db): Promise<CalendarSettings & { version: number }> {
-    const [row] = await ex.select().from(schoolCalendarSettings).where(eq(schoolCalendarSettings.tenantId, tenantId));
+  async settings(
+    tenantId: string,
+    ex: Executor = this.db,
+  ): Promise<CalendarSettings & { version: number }> {
+    const [row] = await ex
+      .select()
+      .from(schoolCalendarSettings)
+      .where(eq(schoolCalendarSettings.tenantId, tenantId));
     return row
       ? { weeklyOffDays: row.weeklyOffDays, offSaturdays: row.offSaturdays, version: row.version }
       : { ...DEFAULT_CALENDAR, version: 0 };
@@ -175,13 +193,21 @@ export class CalendarService {
     return { weekly_off_days: s.weeklyOffDays, off_saturdays: s.offSaturdays, version: s.version };
   }
 
-  async updateSettings(tenantId: string, input: z.infer<typeof UpdateCalendarSettingsBody>, actor: Actor) {
+  async updateSettings(
+    tenantId: string,
+    input: z.infer<typeof UpdateCalendarSettingsBody>,
+    actor: Actor,
+  ) {
     const weekly = [...new Set(input.weekly_off_days)].sort();
     const sats = [...new Set(input.off_saturdays)].sort();
     if (weekly.length >= 7)
-      throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'At least one day of the week must be a working day', {
-        field: 'weekly_off_days',
-      });
+      throw new BusinessRuleError(
+        'OPERATION_NOT_ALLOWED',
+        'At least one day of the week must be a working day',
+        {
+          field: 'weekly_off_days',
+        },
+      );
     const recounted = await this.db.transaction(async (tx) => {
       const [before] = await tx
         .select()
@@ -189,11 +215,17 @@ export class CalendarService {
         .where(eq(schoolCalendarSettings.tenantId, tenantId))
         .for('update');
       const current = before?.version ?? 0;
-      if (input.version !== current) throw new ConflictError('CONFLICT', undefined, { current_version: current });
+      if (input.version !== current)
+        throw new ConflictError('CONFLICT', undefined, { current_version: current });
       if (before)
         await tx
           .update(schoolCalendarSettings)
-          .set({ weeklyOffDays: weekly, offSaturdays: sats, version: current + 1, updatedBy: actor.userId })
+          .set({
+            weeklyOffDays: weekly,
+            offSaturdays: sats,
+            version: current + 1,
+            updatedBy: actor.userId,
+          })
           .where(eq(schoolCalendarSettings.tenantId, tenantId));
       else
         await tx.insert(schoolCalendarSettings).values({
@@ -208,7 +240,9 @@ export class CalendarService {
         entityType: 'school_calendar',
         entityId: tenantId,
         event: 'school_calendar.updated',
-        before: before ? { weekly_off_days: before.weeklyOffDays, off_saturdays: before.offSaturdays } : DEFAULT_CALENDAR,
+        before: before
+          ? { weekly_off_days: before.weeklyOffDays, off_saturdays: before.offSaturdays }
+          : DEFAULT_CALENDAR,
         after: { weekly_off_days: weekly, off_saturdays: sats },
       });
       return this.notify(tx, tenantId, 'all', 'Weekly off days changed', actor);
@@ -271,7 +305,10 @@ export class CalendarService {
            AND c.code = CASE e.type WHEN 'EXAM' THEN 'EXAM' WHEN 'MEETING' THEN 'MEETING' ELSE 'ACTIVITY' END
           WHERE e.tenant_id = ${tenantId}`);
     } catch (err) {
-      this.deps.log.warn({ err, tenantId }, 'could not copy old holidays / events into the calendar');
+      this.deps.log.warn(
+        { err, tenantId },
+        'could not copy old holidays / events into the calendar',
+      );
     }
   }
 
@@ -301,22 +338,37 @@ export class CalendarService {
     await this.ready(tenantId);
     const row = await this.db.transaction(async (tx) => {
       const taken = new Set(
-        (await tx.select({ code: calendarCategories.code }).from(calendarCategories).where(eq(calendarCategories.tenantId, tenantId))).map(
-          (r) => r.code,
-        ),
+        (
+          await tx
+            .select({ code: calendarCategories.code })
+            .from(calendarCategories)
+            .where(eq(calendarCategories.tenantId, tenantId))
+        ).map((r) => r.code),
       );
       if (
-        (await tx.select({ n: calendarCategories.name }).from(calendarCategories).where(eq(calendarCategories.tenantId, tenantId))).some(
-          (r) => r.n.toLowerCase() === input.name.toLowerCase(),
-        )
+        (
+          await tx
+            .select({ n: calendarCategories.name })
+            .from(calendarCategories)
+            .where(eq(calendarCategories.tenantId, tenantId))
+        ).some((r) => r.n.toLowerCase() === input.name.toLowerCase())
       )
-        throw new ConflictError('DUPLICATE_RESOURCE', 'A category with this name already exists', { field: 'name' });
+        throw new ConflictError('DUPLICATE_RESOURCE', 'A category with this name already exists', {
+          field: 'name',
+        });
       const base = slug(input.name);
       let code = base;
       for (let n = 2; taken.has(code); n++) code = `${base.slice(0, 28)}_${n}`;
       const [ins] = await tx
         .insert(calendarCategories)
-        .values({ tenantId, code, name: input.name, color: input.color, closesSchool: input.closes_school, sortOrder: 100 })
+        .values({
+          tenantId,
+          code,
+          name: input.name,
+          color: input.color,
+          closesSchool: input.closes_school,
+          sortOrder: 100,
+        })
         .$returningId();
       const created = await this.loadCategory(tx, tenantId, ins!.id);
       await recordChange(tx, actor, tenantId, {
@@ -330,16 +382,29 @@ export class CalendarService {
     return presentCategory(row);
   }
 
-  async updateCategory(tenantId: string, id: string, input: z.infer<typeof UpdateCategoryBody>, actor: Actor) {
+  async updateCategory(
+    tenantId: string,
+    id: string,
+    input: z.infer<typeof UpdateCategoryBody>,
+    actor: Actor,
+  ) {
     const r = await this.db.transaction(async (tx) => {
       const before = await this.loadCategory(tx, tenantId, id, true);
       if (before.version !== input.version)
         throw new ConflictError('CONFLICT', undefined, { current_version: before.version });
       if (input.name && input.name.toLowerCase() !== before.name.toLowerCase()) {
         const clash = (
-          await tx.select({ n: calendarCategories.name, id: calendarCategories.id }).from(calendarCategories).where(eq(calendarCategories.tenantId, tenantId))
+          await tx
+            .select({ n: calendarCategories.name, id: calendarCategories.id })
+            .from(calendarCategories)
+            .where(eq(calendarCategories.tenantId, tenantId))
         ).some((r) => r.id !== id && r.n.toLowerCase() === input.name!.toLowerCase());
-        if (clash) throw new ConflictError('DUPLICATE_RESOURCE', 'A category with this name already exists', { field: 'name' });
+        if (clash)
+          throw new ConflictError(
+            'DUPLICATE_RESOURCE',
+            'A category with this name already exists',
+            { field: 'name' },
+          );
       }
       await tx
         .update(calendarCategories)
@@ -363,7 +428,13 @@ export class CalendarService {
       // Switching "closes the school" changes which days are off: recount open leave.
       const recounted =
         after.closesSchool !== before.closesSchool
-          ? await this.notify(tx, tenantId, 'all', `Category "${after.name}" ${after.closesSchool ? 'now closes' : 'no longer closes'} the school`, actor)
+          ? await this.notify(
+              tx,
+              tenantId,
+              'all',
+              `Category "${after.name}" ${after.closesSchool ? 'now closes' : 'no longer closes'} the school`,
+              actor,
+            )
           : 0;
       return { after, recounted };
     });
@@ -378,10 +449,17 @@ export class CalendarService {
       .from(calendarEvents)
       .innerJoin(
         calendarCategories,
-        and(eq(calendarCategories.tenantId, calendarEvents.tenantId), eq(calendarCategories.id, calendarEvents.categoryId)),
+        and(
+          eq(calendarCategories.tenantId, calendarEvents.tenantId),
+          eq(calendarCategories.id, calendarEvents.categoryId),
+        ),
       )
       .where(and(...conds))
-      .orderBy(asc(calendarEvents.startDate), asc(calendarEvents.startTime), asc(calendarEvents.title));
+      .orderBy(
+        asc(calendarEvents.startDate),
+        asc(calendarEvents.startTime),
+        asc(calendarEvents.title),
+      );
   }
 
   /** Entries overlapping from–to (all when omitted), optionally of one category. */
@@ -413,7 +491,8 @@ export class CalendarService {
     return all.filter(
       (e) =>
         !e.category.closes_school &&
-        ((e.audience !== 'CLASSES' && e.audience !== 'SECTIONS') || e.class_ids.some((id) => mine.has(id))),
+        ((e.audience !== 'CLASSES' && e.audience !== 'SECTIONS') ||
+          e.class_ids.some((id) => mine.has(id))),
     );
   }
 
@@ -428,17 +507,30 @@ export class CalendarService {
   }
 
   /** The category for a create / edit: the id given, else the legacy type's built-in one. Must be active. */
-  private async resolveCategory(ex: Executor, tenantId: string, categoryId?: string, type?: string) {
+  private async resolveCategory(
+    ex: Executor,
+    tenantId: string,
+    categoryId?: string,
+    type?: string,
+  ) {
     let cat: CategoryRow | undefined;
     if (categoryId) cat = await this.loadCategory(ex, tenantId, categoryId);
     else if (type) {
       [cat] = await ex
         .select()
         .from(calendarCategories)
-        .where(and(eq(calendarCategories.tenantId, tenantId), eq(calendarCategories.code, LEGACY_TYPE_CODE[type] ?? 'ACTIVITY')));
+        .where(
+          and(
+            eq(calendarCategories.tenantId, tenantId),
+            eq(calendarCategories.code, LEGACY_TYPE_CODE[type] ?? 'ACTIVITY'),
+          ),
+        );
       if (!cat) throw new NotFoundError('Category');
     }
-    if (!cat) throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'Choose a category', { field: 'category_id' });
+    if (!cat)
+      throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'Choose a category', {
+        field: 'category_id',
+      });
     return cat;
   }
 
@@ -457,19 +549,38 @@ export class CalendarService {
     },
   ): Promise<{ classIds: string[] | null; sectionIds: string[] | null }> {
     if (e.end < e.start)
-      throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'The end date cannot be before the start date', { field: 'end_date' });
+      throw new BusinessRuleError(
+        'OPERATION_NOT_ALLOWED',
+        'The end date cannot be before the start date',
+        { field: 'end_date' },
+      );
     const span = (Date.parse(e.end) - Date.parse(e.start)) / 86_400_000 + 1;
     if (span > 180)
-      throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'An entry cannot be longer than 180 days', { field: 'end_date' });
+      throw new BusinessRuleError(
+        'OPERATION_NOT_ALLOWED',
+        'An entry cannot be longer than 180 days',
+        { field: 'end_date' },
+      );
     if ((e.startTime === null) !== (e.endTime === null))
-      throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'Give both a start and an end time, or neither', {
-        field: e.startTime === null ? 'start_time' : 'end_time',
-      });
+      throw new BusinessRuleError(
+        'OPERATION_NOT_ALLOWED',
+        'Give both a start and an end time, or neither',
+        {
+          field: e.startTime === null ? 'start_time' : 'end_time',
+        },
+      );
     if (e.startTime && e.endTime && e.start === e.end && e.endTime <= e.startTime)
-      throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'The end time must be after the start time', { field: 'end_time' });
+      throw new BusinessRuleError(
+        'OPERATION_NOT_ALLOWED',
+        'The end time must be after the start time',
+        { field: 'end_time' },
+      );
     if (e.audience === 'CLASSES') {
       const ids = [...new Set(e.classIds)];
-      if (!ids.length) throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'Choose at least one class', { field: 'class_ids' });
+      if (!ids.length)
+        throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'Choose at least one class', {
+          field: 'class_ids',
+        });
       const found = await ex
         .select({ id: academicClasses.id })
         .from(academicClasses)
@@ -479,7 +590,10 @@ export class CalendarService {
     }
     if (e.audience === 'SECTIONS') {
       const ids = [...new Set(e.sectionIds)];
-      if (!ids.length) throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'Choose at least one section', { field: 'section_ids' });
+      if (!ids.length)
+        throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'Choose at least one section', {
+          field: 'section_ids',
+        });
       const found = await ex
         .select({ id: academicSections.id, classId: academicSections.classId })
         .from(academicSections)
@@ -497,7 +611,11 @@ export class CalendarService {
     const r = await this.db.transaction(async (tx) => {
       const cat = await this.resolveCategory(tx, tenantId, input.category_id, input.type);
       if (!cat.isActive)
-        throw new BusinessRuleError('OPERATION_NOT_ALLOWED', `The category "${cat.name}" is switched off`, { field: 'category_id' });
+        throw new BusinessRuleError(
+          'OPERATION_NOT_ALLOWED',
+          `The category "${cat.name}" is switched off`,
+          { field: 'category_id' },
+        );
       const target = await this.validateEvent(tx, tenantId, {
         start: input.start_date,
         end: input.end_date,
@@ -522,7 +640,7 @@ export class CalendarService {
           sectionIds: target.sectionIds,
           description: input.description || null,
           staffAction: input.staff_action || null,
-          actionLink: input.staff_action ? input.action_link ?? 'NONE' : 'NONE',
+          actionLink: input.staff_action ? (input.action_link ?? 'NONE') : 'NONE',
           createdBy: actor.userId,
           updatedBy: actor.userId,
         })
@@ -536,24 +654,42 @@ export class CalendarService {
         after: presentEvent(created, cat),
       });
       const recounted = cat.closesSchool
-        ? await this.notify(tx, tenantId, { from: created.startDate, to: created.endDate }, `${cat.name} added: ${created.title}`, actor)
+        ? await this.notify(
+            tx,
+            tenantId,
+            { from: created.startDate, to: created.endDate },
+            `${cat.name} added: ${created.title}`,
+            actor,
+          )
         : 0;
       return { row: created, cat, recounted };
     });
     return { ...presentEvent(r.row, r.cat), leave_recounted: r.recounted };
   }
 
-  async updateEvent(tenantId: string, id: string, input: z.infer<typeof UpdateEventBody>, actor: Actor) {
+  async updateEvent(
+    tenantId: string,
+    id: string,
+    input: z.infer<typeof UpdateEventBody>,
+    actor: Actor,
+  ) {
     const r = await this.db.transaction(async (tx) => {
       const before = await this.loadEvent(tx, tenantId, id, true);
-      if (before.status !== 'ACTIVE') throw new BusinessRuleError('INVALID_STATE', 'A cancelled entry cannot be edited');
+      if (before.status !== 'ACTIVE')
+        throw new BusinessRuleError('INVALID_STATE', 'A cancelled entry cannot be edited');
       if (before.version !== input.version)
         throw new ConflictError('CONFLICT', undefined, { current_version: before.version });
       const oldCat = await this.loadCategory(tx, tenantId, before.categoryId);
       const cat =
-        input.category_id || input.type ? await this.resolveCategory(tx, tenantId, input.category_id, input.type) : oldCat;
+        input.category_id || input.type
+          ? await this.resolveCategory(tx, tenantId, input.category_id, input.type)
+          : oldCat;
       if (cat.id !== oldCat.id && !cat.isActive)
-        throw new BusinessRuleError('OPERATION_NOT_ALLOWED', `The category "${cat.name}" is switched off`, { field: 'category_id' });
+        throw new BusinessRuleError(
+          'OPERATION_NOT_ALLOWED',
+          `The category "${cat.name}" is switched off`,
+          { field: 'category_id' },
+        );
       const audience = input.audience ?? before.audience;
       const start = input.start_date ?? before.startDate;
       const end = input.end_date ?? before.endDate;
@@ -568,8 +704,9 @@ export class CalendarService {
         classIds: input.class_ids ?? before.classIds ?? [],
         sectionIds: input.section_ids ?? before.sectionIds ?? [],
       });
-      const staffAction = input.staff_action === undefined ? before.staffAction : input.staff_action || null;
-      const actionLink = staffAction ? input.action_link ?? before.actionLink : 'NONE';
+      const staffAction =
+        input.staff_action === undefined ? before.staffAction : input.staff_action || null;
+      const actionLink = staffAction ? (input.action_link ?? before.actionLink) : 'NONE';
       await tx
         .update(calendarEvents)
         .set({
@@ -582,7 +719,8 @@ export class CalendarService {
           audience,
           classIds: target.classIds,
           sectionIds: target.sectionIds,
-          description: input.description === undefined ? before.description : input.description || null,
+          description:
+            input.description === undefined ? before.description : input.description || null,
           staffAction,
           actionLink,
           version: before.version + 1,
@@ -603,7 +741,10 @@ export class CalendarService {
           ? await this.notify(
               tx,
               tenantId,
-              { from: before.startDate < start ? before.startDate : start, to: before.endDate > end ? before.endDate : end },
+              {
+                from: before.startDate < start ? before.startDate : start,
+                to: before.endDate > end ? before.endDate : end,
+              },
               `${cat.name} changed: ${updated.title}`,
               actor,
             )
@@ -613,11 +754,19 @@ export class CalendarService {
     return { ...presentEvent(r.updated, r.cat), leave_recounted: r.recounted };
   }
 
-  async cancelEvent(tenantId: string, id: string, version: number, reason: string | undefined, actor: Actor) {
+  async cancelEvent(
+    tenantId: string,
+    id: string,
+    version: number,
+    reason: string | undefined,
+    actor: Actor,
+  ) {
     const r = await this.db.transaction(async (tx) => {
       const before = await this.loadEvent(tx, tenantId, id, true);
-      if (before.status !== 'ACTIVE') throw new BusinessRuleError('INVALID_STATE', 'The entry is already cancelled');
-      if (before.version !== version) throw new ConflictError('CONFLICT', undefined, { current_version: before.version });
+      if (before.status !== 'ACTIVE')
+        throw new BusinessRuleError('INVALID_STATE', 'The entry is already cancelled');
+      if (before.version !== version)
+        throw new ConflictError('CONFLICT', undefined, { current_version: before.version });
       const cat = await this.loadCategory(tx, tenantId, before.categoryId);
       await tx
         .update(calendarEvents)
@@ -634,7 +783,13 @@ export class CalendarService {
         reason: reason ?? null,
       });
       const recounted = cat.closesSchool
-        ? await this.notify(tx, tenantId, { from: before.startDate, to: before.endDate }, `${cat.name} cancelled: ${before.title}`, actor)
+        ? await this.notify(
+            tx,
+            tenantId,
+            { from: before.startDate, to: before.endDate },
+            `${cat.name} cancelled: ${before.title}`,
+            actor,
+          )
         : 0;
       return { cancelled, cat, recounted };
     });
@@ -642,7 +797,12 @@ export class CalendarService {
   }
 
   /** Active school-closing entries overlapping [from, to] — the "holidays" the day rules use. */
-  async activeHolidays(tenantId: string, from: string, to: string, ex: Executor = this.db): Promise<HolidayLike[]> {
+  async activeHolidays(
+    tenantId: string,
+    from: string,
+    to: string,
+    ex: Executor = this.db,
+  ): Promise<HolidayLike[]> {
     await this.ready(tenantId);
     const rows = await this.joined(ex, [
       eq(calendarEvents.tenantId, tenantId),
@@ -665,20 +825,35 @@ export class CalendarService {
   // ---- day questions --------------------------------------------------------------------------
 
   /** Working days for [who] in [from, to] (inclusive) and the days left out, with reasons. */
-  async workingDays(tenantId: string, from: string, to: string, who: CalendarSubject, ex: Executor = this.db) {
-    const [s, hs] = await Promise.all([this.settings(tenantId, ex), this.activeHolidays(tenantId, from, to, ex)]);
+  async workingDays(
+    tenantId: string,
+    from: string,
+    to: string,
+    who: CalendarSubject,
+    ex: Executor = this.db,
+  ) {
+    const [s, hs] = await Promise.all([
+      this.settings(tenantId, ex),
+      this.activeHolidays(tenantId, from, to, ex),
+    ]);
     return { from, to, ...countDays(s, hs, from, to, who) };
   }
 
   /** Why [date] is off for [who], or null on a working / school day. */
   async dayOff(tenantId: string, date: string, who: CalendarSubject, ex: Executor = this.db) {
-    const [s, hs] = await Promise.all([this.settings(tenantId, ex), this.activeHolidays(tenantId, date, date, ex)]);
+    const [s, hs] = await Promise.all([
+      this.settings(tenantId, ex),
+      this.activeHolidays(tenantId, date, date, ex),
+    ]);
     return dayOff(s, hs, date, who);
   }
 
   /** Everything a month/period view needs: settings, holidays and every off day for [who]. */
   async calendarView(tenantId: string, from: string, to: string, who: CalendarSubject) {
-    const [s, hs] = await Promise.all([this.settings(tenantId), this.activeHolidays(tenantId, from, to)]);
+    const [s, hs] = await Promise.all([
+      this.settings(tenantId),
+      this.activeHolidays(tenantId, from, to),
+    ]);
     return {
       weekly_off_days: s.weeklyOffDays,
       off_saturdays: s.offSaturdays,

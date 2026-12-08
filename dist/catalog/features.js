@@ -119,6 +119,13 @@ export const FEATURES = [
     },
     { code: 'timetable', name: 'Timetable', dependsOn: ['academics', 'teachers'] },
     { code: 'communication', name: 'Communication & notices' },
+    // Not under `communication`: that one is tied to the parent app in simple mode, and schools
+    // email staff and parents whether or not the parent app is on.
+    {
+        code: 'email',
+        name: 'Email',
+        description: 'Branded emails, the sent-email log, mailings and email metrics.',
+    },
     {
         code: 'custom_roles',
         name: 'Custom roles',

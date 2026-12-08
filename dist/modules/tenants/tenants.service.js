@@ -11,11 +11,17 @@ import { setLoginPhoneByAdmin, setPasswordByAdmin } from '../members/credentials
 import { normalizeLoginPhone, presentLoginPhone } from '../identity/login-phone.js';
 import { hashPassword } from '../identity/password.js';
 import { assertTransition } from './lifecycle.js';
+import { wipeSchoolData } from './school-wipe.js';
 import { ADMIN_PANEL_ROLES, APP_FEATURES, isSimpleMode, } from '../../catalog/product-mode.js';
 import { entitlements as entitlementRows, features, userSessions } from '../../db/schema/index.js';
 import { isNull } from 'drizzle-orm';
 import { presentProfileExtras, presentSettings, presentTenant } from './presenters.js';
-const NO_APPS = { teacher_app: false, parent_app: false };
+const NO_APPS = { teacher_app: false, parent_app: false, email: false };
+const SWITCH_NAME = {
+    teacher_app: 'Teacher app',
+    parent_app: 'Parent app',
+    email: 'Email',
+};
 const DEFAULT_WORKING_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 function profileColumns(input) {
     const out = {};
@@ -105,6 +111,19 @@ export class TenantService {
         this.authz = authz;
         this.billing = billing;
     }
+    /** Whether this server allows wiping a school's data (testing servers only). */
+    get wipeAllowed() {
+        return this.deps.env.ALLOW_SCHOOL_WIPE;
+    }
+    /** Testing only: the school back to "just set up". See school-wipe.ts for what is kept. */
+    async wipeData(tenantId, confirmCode, actor) {
+        const result = await wipeSchoolData(this.deps, tenantId, confirmCode, actor);
+        await Promise.all([
+            this.entitlements.invalidate(tenantId),
+            this.authz.invalidateTenant(tenantId),
+        ]);
+        return result;
+    }
     // ---------------------------------------------------------------------------
     // Queries
     // ---------------------------------------------------------------------------
@@ -162,6 +181,7 @@ export class TenantService {
             apps: {
                 teacher_app: snapshot.features.includes(APP_FEATURES.teacher_app),
                 parent_app: snapshot.features.includes(APP_FEATURES.parent_app),
+                email: snapshot.features.includes(APP_FEATURES.email),
             },
             entitlements: presentSnapshot(snapshot),
         };
@@ -449,7 +469,8 @@ export class TenantService {
                     reason: 'First school admin login created by the platform team',
                 }, { ...actor, tenantId });
             if (simple) {
-                for (const app of Object.keys(APP_FEATURES)) {
+                // Email stays off at set-up; the Super Admin switches it on later.
+                for (const app of ['teacher_app', 'parent_app']) {
                     if (input[app])
                         await this.writeAppSwitch(tx, tenantId, app, true, 'Switched on at school set-up', actor);
                 }
@@ -523,11 +544,10 @@ export class TenantService {
                 const want = input[app];
                 if (want === undefined || want === current[app])
                     continue;
-                const name = app === 'teacher_app' ? 'Teacher' : 'Parent';
-                const why = input.reason ?? `${name} app switched ${want ? 'on' : 'off'}`;
+                const why = input.reason ?? `${SWITCH_NAME[app]} switched ${want ? 'on' : 'off'}`;
                 await this.writeAppSwitch(tx, tenantId, app, want, why, actor);
                 // Signed-in teachers / parents lose the app at once.
-                if (!want)
+                if (!want && app !== 'email')
                     await this.revokeSchoolSessions(tx, tenantId, 'APP_DISABLED', app === 'teacher_app' ? 'TEACHER' : 'PARENT');
             }
         });
@@ -599,10 +619,9 @@ export class TenantService {
             if (r.endsAt && r.endsAt <= now)
                 continue;
             const apps = out.get(r.tenantId) ?? { ...NO_APPS };
-            if (r.code === APP_FEATURES.teacher_app)
-                apps.teacher_app = true;
-            if (r.code === APP_FEATURES.parent_app)
-                apps.parent_app = true;
+            for (const app of Object.keys(APP_FEATURES))
+                if (r.code === APP_FEATURES[app])
+                    apps[app] = true;
             out.set(r.tenantId, apps);
         }
         return out;

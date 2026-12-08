@@ -31,7 +31,9 @@ export function calendarRoutes(svc) {
             access: 'tenant',
             permissions: MANAGE,
             body: UpdateCalendarSettingsBody,
-            handler: async ({ body, req }) => ({ data: await svc.updateSettings(tid(req), body, actorFrom(req.ctx)) }),
+            handler: async ({ body, req }) => ({
+                data: await svc.updateSettings(tid(req), body, actorFrom(req.ctx)),
+            }),
         }),
         // ---- categories
         defineRoute({
@@ -52,7 +54,9 @@ export function calendarRoutes(svc) {
             permissions: MANAGE,
             body: CreateCategoryBody,
             status: 201,
-            handler: async ({ body, req }) => ({ data: await svc.createCategory(tid(req), body, actorFrom(req.ctx)) }),
+            handler: async ({ body, req }) => ({
+                data: await svc.createCategory(tid(req), body, actorFrom(req.ctx)),
+            }),
         }),
         defineRoute({
             method: 'patch',
@@ -87,7 +91,9 @@ export function calendarRoutes(svc) {
             permissions: MANAGE,
             body: CreateEventBody,
             status: 201,
-            handler: async ({ body, req }) => ({ data: await svc.createEvent(tid(req), body, actorFrom(req.ctx)) }),
+            handler: async ({ body, req }) => ({
+                data: await svc.createEvent(tid(req), body, actorFrom(req.ctx)),
+            }),
         }),
         defineRoute({
             method: 'patch',
