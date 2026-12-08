@@ -44,14 +44,21 @@ export const KEEP_TABLES = new Set([
     'email_queries',
 ]);
 /** Wiped row by row, keeping the School Admin's login / the branding images. */
-const PARTIAL = new Set(['memberships', 'role_assignments', 'invitations', 'app_pins', 'files', 'user_sessions']);
+const PARTIAL = new Set([
+    'memberships',
+    'role_assignments',
+    'invitations',
+    'app_pins',
+    'files',
+    'user_sessions',
+]);
 const BRANDING = ['LOGO', 'BANNER', 'DOCUMENT_HEADER'];
 const ident = (name) => {
     if (!/^[a-z0-9_]+$/.test(name))
         throw new Error(`Unexpected table name ${name}`);
     return sql.raw(`\`${name}\``);
 };
-const affected = (r) => (r[0]?.affectedRows ?? 0);
+const affected = (r) => r[0]?.affectedRows ?? 0;
 /**
  * Empties one school back to "just set up" (testing only; needs ALLOW_SCHOOL_WIPE=true).
  * One transaction; foreign-key checks are off inside it so tables can be emptied in any order,

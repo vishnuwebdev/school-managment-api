@@ -1,4 +1,4 @@
-import { boolean, date, foreignKey, index, int, json, mysqlEnum, mysqlTable, time, uniqueIndex, varchar } from 'drizzle-orm/mysql-core';
+import { boolean, date, foreignKey, index, int, json, mysqlEnum, mysqlTable, time, uniqueIndex, varchar, } from 'drizzle-orm/mysql-core';
 import { createdAt, id, ref, updatedAt, version } from './_columns.js';
 import { tenants } from './tenancy.js';
 /** Who a holiday is for. STUDENTS = staff still work (e.g. a teacher training day). */

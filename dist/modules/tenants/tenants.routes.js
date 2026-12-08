@@ -145,7 +145,7 @@ export function platformTenantRoutes(tenantsSvc, entitlements) {
         defineRoute({
             method: 'post',
             path: '/platform/tenants/:id/wipe-data',
-            summary: 'Testing only (needs ALLOW_SCHOOL_WIPE=true): delete the school\'s data, keeping the school, its ' +
+            summary: "Testing only (needs ALLOW_SCHOOL_WIPE=true): delete the school's data, keeping the school, its " +
                 'profile, plan, settings and School Admin login. Cannot be undone.',
             tags: ['Platform · Schools'],
             access: 'platform',

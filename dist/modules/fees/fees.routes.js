@@ -864,7 +864,7 @@ export function feeRoutes(s) {
         defineRoute({
             method: 'post',
             path: '/fees/reconciliation/lines/:id/record',
-            summary: 'Record the payment for a line that has no payment yet, against a ltudent',
+            summary: 'Record the payment for a line that has no payment yet, against a student',
             tags: T_REC,
             access: 'tenant',
             permissions: ['fees.reconcile', 'fees.payments.create'],
@@ -903,7 +903,7 @@ export function feeRoutes(s) {
         defineRoute({
             method: 'get',
             path: '/fees/arrears',
-            summary: 'Ltudents with overdue fees, each with the next step on the reminder ladder. Also closes plans that were completed or missed.',
+            summary: 'Students with overdue fees, each with the next step on the reminder ladder. Also closes plans that were completed or missed.',
             tags: T_ARR,
             access: 'tenant',
             permissions: ['fees.arrears.manage'],
@@ -923,7 +923,7 @@ export function feeRoutes(s) {
         defineRoute({
             method: 'get',
             path: '/fees/arrears/:student_id/reminders',
-            summary: 'Every ladder step recorded for a ltudent',
+            summary: 'Every ladder step recorded for a student',
             tags: T_ARR,
             access: 'tenant',
             permissions: ['fees.arrears.manage'],

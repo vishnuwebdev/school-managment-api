@@ -1,6 +1,8 @@
 import { and, asc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { academicClasses, academicSections, academicYears, enrollments, examClasses, examMarks, examPaperSections, examPaperSittings, examPaperStaff, examPapers, exams, students, subjectOfferings, subjects, teachers, } from '../../db/schema/index.js';
+import { loadStudent } from '../students/support.js';
+import { inReach, reachOf } from './scope.js';
 import { recordChange } from '../../platform/record.js';
 import { BusinessRuleError, ConflictError, NotFoundError, ValidationError, } from '../../shared/errors.js';
 import { teacherName } from './timetable.service.js';
@@ -57,12 +59,12 @@ export class ExamService {
             throw new NotFoundError('Exam');
         return row;
     }
-    async loadPaper(tenantId, paperId, ex = this.db) {
+    async loadPaper(tenantId, paperId, ex = this.db, reach = null) {
         const [paper] = await ex
             .select()
             .from(examPapers)
             .where(and(eq(examPapers.tenantId, tenantId), eq(examPapers.id, paperId)));
-        if (!paper)
+        if (!paper || (reach && !reach.classes.has(paper.classId)))
             throw new NotFoundError('Paper');
         const exam = await this.loadExam(tenantId, paper.examId, ex);
         return { paper, exam };
@@ -580,7 +582,7 @@ export class ExamService {
         });
     }
     // ---- papers ----------------------------------------------------------------------
-    async paperRows(tenantId, exam, classId) {
+    async paperRows(tenantId, exam, classId, reach = null) {
         const conds = [eq(examPapers.tenantId, tenantId), eq(examPapers.examId, exam.id)];
         if (classId)
             conds.push(eq(examPapers.classId, classId));
@@ -597,7 +599,8 @@ export class ExamService {
             .innerJoin(subjects, and(eq(subjects.tenantId, examPapers.tenantId), eq(subjects.id, examPapers.subjectId)))
             .innerJoin(academicClasses, and(eq(academicClasses.tenantId, examPapers.tenantId), eq(academicClasses.id, examPapers.classId)))
             .where(and(...conds))
-            .orderBy(asc(academicClasses.sequence), sql `${examPapers.examDate} is null`, asc(examPapers.examDate), asc(subjects.name));
+            .orderBy(asc(academicClasses.sequence), sql `${examPapers.examDate} is null`, asc(examPapers.examDate), asc(subjects.name))
+            .then((list) => list.filter((r) => !reach || reach.classes.has(r.paper.classId)));
         const ids = rows.map((r) => r.paper.id);
         const entered = ids.length
             ? await this.db
@@ -609,7 +612,7 @@ export class ExamService {
         const enteredBy = new Map(entered.map((r) => [r.paperId, Number(r.n)]));
         const rosterSizes = new Map();
         for (const cid of new Set(rows.map((r) => r.paper.classId)))
-            rosterSizes.set(cid, (await this.roster(tenantId, exam.academicYearId, cid, this.db, exam.sectionId)).length);
+            rosterSizes.set(cid, (await this.roster(tenantId, exam.academicYearId, cid, this.db, exam.sectionId)).filter((s) => inReach(reach, cid, s.sectionId)).length);
         return rows.map((r) => ({
             id: r.paper.id,
             exam_id: exam.id,
@@ -627,9 +630,13 @@ export class ExamService {
             marks_entered: enteredBy.get(r.paper.id) ?? 0,
         }));
     }
-    async listPapers(tenantId, id, classId) {
+    /** What a scoped principal reaches in exams (null = the whole school). */
+    reach(c, permission) {
+        return reachOf(this.db, c, permission);
+    }
+    async listPapers(tenantId, id, classId, reach = null) {
         const exam = await this.loadExam(tenantId, id);
-        return this.paperRows(tenantId, exam, classId);
+        return this.paperRows(tenantId, exam, classId, reach);
     }
     async createPaper(tenantId, id, input, actor) {
         if (input.pass_marks > input.max_marks)
@@ -718,10 +725,10 @@ export class ExamService {
         });
     }
     // ---- marks -----------------------------------------------------------------------
-    async getMarks(tenantId, paperId) {
-        const { paper, exam } = await this.loadPaper(tenantId, paperId);
+    async getMarks(tenantId, paperId, reach = null) {
+        const { paper, exam } = await this.loadPaper(tenantId, paperId, this.db, reach);
         const [roster, marks, subject, klass] = await Promise.all([
-            this.roster(tenantId, exam.academicYearId, paper.classId, this.db, exam.sectionId),
+            this.roster(tenantId, exam.academicYearId, paper.classId, this.db, exam.sectionId).then((list) => list.filter((s) => inReach(reach, paper.classId, s.sectionId))),
             this.db
                 .select()
                 .from(examMarks)
@@ -780,11 +787,13 @@ export class ExamService {
             }),
         };
     }
-    async saveMarks(tenantId, paperId, input, actor) {
-        const { paper, exam } = await this.loadPaper(tenantId, paperId);
+    async saveMarks(tenantId, paperId, input, actor, reach = null) {
+        const { paper, exam } = await this.loadPaper(tenantId, paperId, this.db, reach);
         this.assertOpen(exam);
         const max = num(paper.maxMarks);
-        const roster = new Set((await this.roster(tenantId, exam.academicYearId, paper.classId, this.db, exam.sectionId)).map((r) => r.studentId));
+        const roster = new Set((await this.roster(tenantId, exam.academicYearId, paper.classId, this.db, exam.sectionId))
+            .filter((r) => inReach(reach, paper.classId, r.sectionId))
+            .map((r) => r.studentId));
         const issues = [];
         input.records.forEach((r, i) => {
             if (!roster.has(r.student_id))
@@ -837,7 +846,7 @@ export class ExamService {
                 after: { students: input.records.length, saved },
             });
         });
-        return this.getMarks(tenantId, paperId);
+        return this.getMarks(tenantId, paperId, reach);
     }
     // ---- hand-in per section (teacher app) ----------------------------------------------
     /** Hand-in rows of a paper, keyed by section id. */
@@ -884,14 +893,16 @@ export class ExamService {
     }
     // ---- results ---------------------------------------------------------------------
     /** Calculated from the marks every time; nothing here is stored. */
-    async results(tenantId, id, classId) {
+    async results(tenantId, id, classId, reach = null) {
         const exam = await this.loadExam(tenantId, id);
-        return this.resultsFor(tenantId, exam, classId);
+        if (reach && !reach.classes.has(classId))
+            throw new NotFoundError('Class');
+        return this.resultsFor(tenantId, exam, classId, reach);
     }
-    async resultsFor(tenantId, exam, classId) {
+    async resultsFor(tenantId, exam, classId, reach = null) {
         const papers = await this.paperRows(tenantId, exam, classId);
         const [roster, marks] = await Promise.all([
-            this.roster(tenantId, exam.academicYearId, classId, this.db, exam.sectionId),
+            this.roster(tenantId, exam.academicYearId, classId, this.db, exam.sectionId).then((list) => list.filter((s) => inReach(reach, classId, s.sectionId))),
             papers.length
                 ? this.db
                     .select()
@@ -1079,7 +1090,9 @@ export class ExamService {
         return this.get(tenantId, id);
     }
     // ---- a student's published results -------------------------------------------------
-    async forStudent(tenantId, studentId) {
+    async forStudent(tenantId, studentId, principal) {
+        if (principal)
+            await loadStudent(this.db, tenantId, studentId, principal, 'exams.read');
         const [student] = await this.db
             .select({ id: students.id })
             .from(students)

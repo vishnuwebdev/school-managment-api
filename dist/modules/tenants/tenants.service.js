@@ -17,7 +17,11 @@ import { entitlements as entitlementRows, features, userSessions } from '../../d
 import { isNull } from 'drizzle-orm';
 import { presentProfileExtras, presentSettings, presentTenant } from './presenters.js';
 const NO_APPS = { teacher_app: false, parent_app: false, email: false };
-const SWITCH_NAME = { teacher_app: 'Teacher app', parent_app: 'Parent app', email: 'Email' };
+const SWITCH_NAME = {
+    teacher_app: 'Teacher app',
+    parent_app: 'Parent app',
+    email: 'Email',
+};
 const DEFAULT_WORKING_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 function profileColumns(input) {
     const out = {};
@@ -114,7 +118,10 @@ export class TenantService {
     /** Testing only: the school back to "just set up". See school-wipe.ts for what is kept. */
     async wipeData(tenantId, confirmCode, actor) {
         const result = await wipeSchoolData(this.deps, tenantId, confirmCode, actor);
-        await Promise.all([this.entitlements.invalidate(tenantId), this.authz.invalidateTenant(tenantId)]);
+        await Promise.all([
+            this.entitlements.invalidate(tenantId),
+            this.authz.invalidateTenant(tenantId),
+        ]);
         return result;
     }
     // ---------------------------------------------------------------------------

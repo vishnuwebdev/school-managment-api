@@ -22,7 +22,13 @@ const LEGACY_TYPE_CODE = {
     HOLIDAY: 'HOLIDAY',
 };
 /** The type the teacher app (built before categories) understands. */
-const legacyType = (c) => c.closesSchool ? 'HOLIDAY' : c.code === 'EXAM' ? 'EXAM' : c.code === 'MEETING' ? 'MEETING' : 'EVENT';
+const legacyType = (c) => c.closesSchool
+    ? 'HOLIDAY'
+    : c.code === 'EXAM'
+        ? 'EXAM'
+        : c.code === 'MEETING'
+            ? 'MEETING'
+            : 'EVENT';
 /** MySQL TIME comes back as HH:MM:SS; the API speaks HH:MM. */
 const hhmm = (t) => (t ? t.slice(0, 5) : null);
 const presentCategory = (c) => ({
@@ -109,7 +115,10 @@ export class CalendarService {
     }
     // ---- weekly off days -------------------------------------------------------------------------------
     async settings(tenantId, ex = this.db) {
-        const [row] = await ex.select().from(schoolCalendarSettings).where(eq(schoolCalendarSettings.tenantId, tenantId));
+        const [row] = await ex
+            .select()
+            .from(schoolCalendarSettings)
+            .where(eq(schoolCalendarSettings.tenantId, tenantId));
         return row
             ? { weeklyOffDays: row.weeklyOffDays, offSaturdays: row.offSaturdays, version: row.version }
             : { ...DEFAULT_CALENDAR, version: 0 };
@@ -137,7 +146,12 @@ export class CalendarService {
             if (before)
                 await tx
                     .update(schoolCalendarSettings)
-                    .set({ weeklyOffDays: weekly, offSaturdays: sats, version: current + 1, updatedBy: actor.userId })
+                    .set({
+                    weeklyOffDays: weekly,
+                    offSaturdays: sats,
+                    version: current + 1,
+                    updatedBy: actor.userId,
+                })
                     .where(eq(schoolCalendarSettings.tenantId, tenantId));
             else
                 await tx.insert(schoolCalendarSettings).values({
@@ -152,7 +166,9 @@ export class CalendarService {
                 entityType: 'school_calendar',
                 entityId: tenantId,
                 event: 'school_calendar.updated',
-                before: before ? { weekly_off_days: before.weeklyOffDays, off_saturdays: before.offSaturdays } : DEFAULT_CALENDAR,
+                before: before
+                    ? { weekly_off_days: before.weeklyOffDays, off_saturdays: before.offSaturdays }
+                    : DEFAULT_CALENDAR,
                 after: { weekly_off_days: weekly, off_saturdays: sats },
             });
             return this.notify(tx, tenantId, 'all', 'Weekly off days changed', actor);
@@ -238,16 +254,31 @@ export class CalendarService {
     async createCategory(tenantId, input, actor) {
         await this.ready(tenantId);
         const row = await this.db.transaction(async (tx) => {
-            const taken = new Set((await tx.select({ code: calendarCategories.code }).from(calendarCategories).where(eq(calendarCategories.tenantId, tenantId))).map((r) => r.code));
-            if ((await tx.select({ n: calendarCategories.name }).from(calendarCategories).where(eq(calendarCategories.tenantId, tenantId))).some((r) => r.n.toLowerCase() === input.name.toLowerCase()))
-                throw new ConflictError('DUPLICATE_RESOURCE', 'A category with this name already exists', { field: 'name' });
+            const taken = new Set((await tx
+                .select({ code: calendarCategories.code })
+                .from(calendarCategories)
+                .where(eq(calendarCategories.tenantId, tenantId))).map((r) => r.code));
+            if ((await tx
+                .select({ n: calendarCategories.name })
+                .from(calendarCategories)
+                .where(eq(calendarCategories.tenantId, tenantId))).some((r) => r.n.toLowerCase() === input.name.toLowerCase()))
+                throw new ConflictError('DUPLICATE_RESOURCE', 'A category with this name already exists', {
+                    field: 'name',
+                });
             const base = slug(input.name);
             let code = base;
             for (let n = 2; taken.has(code); n++)
                 code = `${base.slice(0, 28)}_${n}`;
             const [ins] = await tx
                 .insert(calendarCategories)
-                .values({ tenantId, code, name: input.name, color: input.color, closesSchool: input.closes_school, sortOrder: 100 })
+                .values({
+                tenantId,
+                code,
+                name: input.name,
+                color: input.color,
+                closesSchool: input.closes_school,
+                sortOrder: 100,
+            })
                 .$returningId();
             const created = await this.loadCategory(tx, tenantId, ins.id);
             await recordChange(tx, actor, tenantId, {
@@ -266,7 +297,10 @@ export class CalendarService {
             if (before.version !== input.version)
                 throw new ConflictError('CONFLICT', undefined, { current_version: before.version });
             if (input.name && input.name.toLowerCase() !== before.name.toLowerCase()) {
-                const clash = (await tx.select({ n: calendarCategories.name, id: calendarCategories.id }).from(calendarCategories).where(eq(calendarCategories.tenantId, tenantId))).some((r) => r.id !== id && r.n.toLowerCase() === input.name.toLowerCase());
+                const clash = (await tx
+                    .select({ n: calendarCategories.name, id: calendarCategories.id })
+                    .from(calendarCategories)
+                    .where(eq(calendarCategories.tenantId, tenantId))).some((r) => r.id !== id && r.n.toLowerCase() === input.name.toLowerCase());
                 if (clash)
                     throw new ConflictError('DUPLICATE_RESOURCE', 'A category with this name already exists', { field: 'name' });
             }
@@ -335,7 +369,8 @@ export class CalendarService {
         const mine = new Set(classIds);
         const all = await this.listEvents(tenantId, { ...q, include_cancelled: false });
         return all.filter((e) => !e.category.closes_school &&
-            ((e.audience !== 'CLASSES' && e.audience !== 'SECTIONS') || e.class_ids.some((id) => mine.has(id))));
+            ((e.audience !== 'CLASSES' && e.audience !== 'SECTIONS') ||
+                e.class_ids.some((id) => mine.has(id))));
     }
     async loadEvent(ex, tenantId, id, lock = false) {
         const q = ex
@@ -361,7 +396,9 @@ export class CalendarService {
                 throw new NotFoundError('Category');
         }
         if (!cat)
-            throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'Choose a category', { field: 'category_id' });
+            throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'Choose a category', {
+                field: 'category_id',
+            });
         return cat;
     }
     /** Validates an entry; returns the class ids to store (for SECTIONS: the classes of those sections). */
@@ -380,7 +417,9 @@ export class CalendarService {
         if (e.audience === 'CLASSES') {
             const ids = [...new Set(e.classIds)];
             if (!ids.length)
-                throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'Choose at least one class', { field: 'class_ids' });
+                throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'Choose at least one class', {
+                    field: 'class_ids',
+                });
             const found = await ex
                 .select({ id: academicClasses.id })
                 .from(academicClasses)
@@ -392,7 +431,9 @@ export class CalendarService {
         if (e.audience === 'SECTIONS') {
             const ids = [...new Set(e.sectionIds)];
             if (!ids.length)
-                throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'Choose at least one section', { field: 'section_ids' });
+                throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'Choose at least one section', {
+                    field: 'section_ids',
+                });
             const found = await ex
                 .select({ id: academicSections.id, classId: academicSections.classId })
                 .from(academicSections)
@@ -435,7 +476,7 @@ export class CalendarService {
                 sectionIds: target.sectionIds,
                 description: input.description || null,
                 staffAction: input.staff_action || null,
-                actionLink: input.staff_action ? input.action_link ?? 'NONE' : 'NONE',
+                actionLink: input.staff_action ? (input.action_link ?? 'NONE') : 'NONE',
                 createdBy: actor.userId,
                 updatedBy: actor.userId,
             })
@@ -463,7 +504,9 @@ export class CalendarService {
             if (before.version !== input.version)
                 throw new ConflictError('CONFLICT', undefined, { current_version: before.version });
             const oldCat = await this.loadCategory(tx, tenantId, before.categoryId);
-            const cat = input.category_id || input.type ? await this.resolveCategory(tx, tenantId, input.category_id, input.type) : oldCat;
+            const cat = input.category_id || input.type
+                ? await this.resolveCategory(tx, tenantId, input.category_id, input.type)
+                : oldCat;
             if (cat.id !== oldCat.id && !cat.isActive)
                 throw new BusinessRuleError('OPERATION_NOT_ALLOWED', `The category "${cat.name}" is switched off`, { field: 'category_id' });
             const audience = input.audience ?? before.audience;
@@ -481,7 +524,7 @@ export class CalendarService {
                 sectionIds: input.section_ids ?? before.sectionIds ?? [],
             });
             const staffAction = input.staff_action === undefined ? before.staffAction : input.staff_action || null;
-            const actionLink = staffAction ? input.action_link ?? before.actionLink : 'NONE';
+            const actionLink = staffAction ? (input.action_link ?? before.actionLink) : 'NONE';
             await tx
                 .update(calendarEvents)
                 .set({
@@ -511,7 +554,10 @@ export class CalendarService {
                 after: presentEvent(updated, cat),
             });
             const recounted = oldCat.closesSchool || cat.closesSchool
-                ? await this.notify(tx, tenantId, { from: before.startDate < start ? before.startDate : start, to: before.endDate > end ? before.endDate : end }, `${cat.name} changed: ${updated.title}`, actor)
+                ? await this.notify(tx, tenantId, {
+                    from: before.startDate < start ? before.startDate : start,
+                    to: before.endDate > end ? before.endDate : end,
+                }, `${cat.name} changed: ${updated.title}`, actor)
                 : 0;
             return { updated, cat, recounted };
         });
@@ -569,17 +615,26 @@ export class CalendarService {
     // ---- day questions --------------------------------------------------------------------------
     /** Working days for [who] in [from, to] (inclusive) and the days left out, with reasons. */
     async workingDays(tenantId, from, to, who, ex = this.db) {
-        const [s, hs] = await Promise.all([this.settings(tenantId, ex), this.activeHolidays(tenantId, from, to, ex)]);
+        const [s, hs] = await Promise.all([
+            this.settings(tenantId, ex),
+            this.activeHolidays(tenantId, from, to, ex),
+        ]);
         return { from, to, ...countDays(s, hs, from, to, who) };
     }
     /** Why [date] is off for [who], or null on a working / school day. */
     async dayOff(tenantId, date, who, ex = this.db) {
-        const [s, hs] = await Promise.all([this.settings(tenantId, ex), this.activeHolidays(tenantId, date, date, ex)]);
+        const [s, hs] = await Promise.all([
+            this.settings(tenantId, ex),
+            this.activeHolidays(tenantId, date, date, ex),
+        ]);
         return dayOff(s, hs, date, who);
     }
     /** Everything a month/period view needs: settings, holidays and every off day for [who]. */
     async calendarView(tenantId, from, to, who) {
-        const [s, hs] = await Promise.all([this.settings(tenantId), this.activeHolidays(tenantId, from, to)]);
+        const [s, hs] = await Promise.all([
+            this.settings(tenantId),
+            this.activeHolidays(tenantId, from, to),
+        ]);
         return {
             weekly_off_days: s.weeklyOffDays,
             off_saturdays: s.offSaturdays,
