@@ -1,3 +1,4 @@
+import { markdownToHtml, markdownToText } from './markdown.js';
 import type { Brand } from './settings.js';
 
 export interface EmailFact {
@@ -11,6 +12,8 @@ export interface EmailFields {
   subject: string;
   headline: string;
   intro: string;
+  /** The message written in the compose box (small Markdown subset, see markdown.ts). */
+  body?: string;
   highlights: string[];
   facts: EmailFact[];
   button?: { label: string; url: string };
@@ -66,6 +69,8 @@ export interface EmailExtras {
   helpfulNoUrl?: string;
   askUrl?: string;
   unsubscribeUrl?: string;
+  /** Swaps a link in the message body for its tracked address. */
+  mapLink?: (url: string) => string;
 }
 
 export function renderEmail(brand: Brand, f: EmailFields, opts: EmailExtras = {}) {
@@ -131,14 +136,15 @@ ${ask ? `<div style="${FONT}font-size:14px;color:#344054;padding:${yes && no ? '
     .join(' &middot; ');
 
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><title>${esc(f.subject)}</title></head>
-<body style="margin:0;padding:0;background:#F2F4F8;">
-<div style="display:none;max-height:0;overflow:hidden;">${esc(f.intro)}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F2F4F8;"><tr><td align="center" style="padding:24px 12px;">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:16px;overflow:hidden;">
+<body style="margin:0;padding:0;width:100%;background:#F2F4F8;">
+<div style="display:none;max-height:0;overflow:hidden;">${esc((f.intro || markdownToText(f.body ?? '').replace(/ \(https?:\/\/[^)]+\)/g, '')).slice(0, 140))}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;background:#F2F4F8;"><tr><td align="center" style="padding:24px 12px;text-align:center;">
+<table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;margin:0 auto;text-align:left;background:#ffffff;border-radius:16px;overflow:hidden;">
 <tr><td style="background:${primary};padding:22px 32px;">${header}</td></tr>
 <tr><td style="background:${accent};height:4px;line-height:4px;font-size:0;">&nbsp;</td></tr>
 <tr><td style="padding:32px 32px 8px;${FONT}font-size:24px;line-height:31px;font-weight:800;color:#101828;">${esc(f.headline)}</td></tr>
-<tr><td style="padding:0 32px 20px;${FONT}font-size:15px;line-height:22px;color:#475467;">${esc(f.intro)}</td></tr>
+${f.intro ? `<tr><td style="padding:0 32px 20px;${FONT}font-size:15px;line-height:22px;color:#475467;">${esc(f.intro)}</td></tr>` : ''}
+${f.body ? `<tr><td style="padding:0 32px 8px;">${markdownToHtml(f.body, { link: opts.mapLink, linkColor: primary })}</td></tr>` : ''}
 ${highlights}
 ${facts}
 ${cta}
@@ -152,7 +158,8 @@ ${engage}
   const text = [
     f.headline,
     '',
-    f.intro,
+    ...(f.intro ? [f.intro] : []),
+    ...(f.body ? [markdownToText(f.body)] : []),
     ...(f.highlights.length ? ['', ...f.highlights.map((h) => `• ${h}`)] : []),
     ...(f.facts.length ? ['', ...f.facts.map((x) => `${x.label}: ${x.value}`)] : []),
     ...(button ? ['', `${button.label}: ${button.url}`] : []),

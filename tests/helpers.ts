@@ -68,10 +68,12 @@ export interface Api {
   delete(url: string, body?: object): request.Test;
 }
 
-export async function createHarness(opts: { mode?: 'simple' | 'full'; monitoring?: boolean } = {}) {
+export async function createHarness(
+  opts: { mode?: 'simple' | 'full'; monitoring?: boolean; env?: Record<string, string> } = {},
+) {
   const clock = new TestClock();
   const mailer = new MemoryMailer();
-  const env = loadEnv({ ...process.env, ...(opts.mode ? { PRODUCT_MODE: opts.mode } : {}) });
+  const env = loadEnv({ ...process.env, ...(opts.mode ? { PRODUCT_MODE: opts.mode } : {}), ...opts.env });
   const deps = createDeps({ mailer, clock, env });
   const svc = buildServices(deps);
   const app = createApp(deps, svc, { extraRoutes: probeRoutes, monitoring: opts.monitoring ?? false });

@@ -164,10 +164,11 @@ export const AppsBody = z
   .object({
     teacher_app: z.boolean().optional(),
     parent_app: z.boolean().optional(),
+    email: z.boolean().optional(),
     reason: z.string().trim().min(3).max(500).optional(),
   })
-  .refine((b) => b.teacher_app !== undefined || b.parent_app !== undefined, {
-    message: 'Send teacher_app and/or parent_app',
+  .refine((b) => b.teacher_app !== undefined || b.parent_app !== undefined || b.email !== undefined, {
+    message: 'Send teacher_app, parent_app and/or email',
     path: ['teacher_app'],
   });
 

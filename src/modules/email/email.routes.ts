@@ -1,9 +1,12 @@
+import { z } from 'zod';
 import type { Request } from 'express';
 import { defineRoute } from '../../http/route.js';
 import { actorFrom, type Actor } from '../../platform/context.js';
 import { BusinessRuleError, NotFoundError } from '../../shared/errors.js';
 import { checkBounces } from './bounces.js';
+import { PLATFORM_LOGO_PNG } from './platform-logo.js';
 import {
+  LogoUploadQuery,
   MailSettingsBody,
   MessageIdParams,
   MessagesQuery,
@@ -46,6 +49,29 @@ export function emailRoutes(svc: EmailService) {
       handler: async ({ body, req }) => ({
         data: await svc.saveSettings(body, platformActor(req)),
       }),
+    }),
+    defineRoute({
+      method: 'put',
+      path: '/platform/email/logo',
+      summary:
+        'Upload the agency email logo (PNG or JPEG, up to 2 MB) as the raw request body; emails switch to it',
+      tags: T_PLATFORM,
+      access: 'platform',
+      permissions: SETTINGS,
+      query: LogoUploadQuery,
+      body: z.any(),
+      handler: async ({ body, req }) => ({
+        data: await svc.uploadAgencyLogo(body, platformActor(req)),
+      }),
+    }),
+    defineRoute({
+      method: 'delete',
+      path: '/platform/email/logo',
+      summary: 'Remove the uploaded agency logo; emails go back to the Manage Campus logo',
+      tags: T_PLATFORM,
+      access: 'platform',
+      permissions: SETTINGS,
+      handler: async ({ req }) => ({ data: await svc.removeAgencyLogo(platformActor(req)) }),
     }),
     defineRoute({
       method: 'post',
@@ -143,6 +169,44 @@ export function emailRoutes(svc: EmailService) {
       handler: async ({ params, req }) => ({ data: await svc.message(school(req), params.id) }),
     }),
 
+    defineRoute({
+      method: 'get',
+      path: '/e/agency-logo',
+      summary: 'The uploaded agency logo for email headers (public)',
+      tags: ['Email · Public'],
+      access: 'public',
+      handler: async ({ res }) => {
+        const logo = await svc.agencyLogo();
+        if (!logo) throw new NotFoundError('Logo');
+        res
+          .status(200)
+          .set({
+            'Content-Type': logo.mime,
+            'Cache-Control': 'public, max-age=86400',
+            'X-Content-Type-Options': 'nosniff',
+          })
+          .end(logo.data);
+        return undefined;
+      },
+    }),
+    defineRoute({
+      method: 'get',
+      path: '/e/platform-logo.png',
+      summary: 'The Manage Campus logo for email headers (public)',
+      tags: ['Email · Public'],
+      access: 'public',
+      handler: async ({ res }) => {
+        res
+          .status(200)
+          .set({
+            'Content-Type': 'image/png',
+            'Cache-Control': 'public, max-age=604800',
+            'X-Content-Type-Options': 'nosniff',
+          })
+          .end(PLATFORM_LOGO_PNG);
+        return undefined;
+      },
+    }),
     defineRoute({
       method: 'get',
       path: '/e/logo/:tenantId',

@@ -9,6 +9,17 @@ import { NotFoundError } from '../../shared/errors.js';
 import { PaginationQuery } from '../../shared/pagination.js';
 import { brandFor, deliver } from './deliver.js';
 import { MailSettingsStore } from './settings.js';
+import { audienceOptions, resolveAudience, searchPeople } from './audience.js';
+import { checkAttachments, storeAttachment } from './attachments.js';
+import {
+  addToList,
+  deleteList,
+  listLists,
+  listMembers,
+  removeFromList,
+  saveList,
+  unsubscribes,
+} from './lists.js';
 import { emailMetrics, answerQuery, closeQuery, listQueries } from './insights.js';
 import {
   activateMailing,
@@ -41,20 +52,71 @@ const Line = z.string().trim().max(300);
 const Fields = z.object({
   subject: z.string().trim().min(1).max(200),
   headline: z.string().trim().min(1).max(200),
-  intro: z.string().trim().max(2000),
-  highlights: z.array(Line.min(1)).max(8),
+  intro: z.string().trim().max(2000).default(''),
+  highlights: z.array(Line.min(1)).max(8).default([]),
   button_label: z.string().trim().max(60).nullish(),
   closing: z.string().trim().max(500).nullish(),
 });
 const KeyParams = z.object({ key: z.string().max(60) });
+const ListBody = z.object({
+  name: z.string().trim().min(1).max(100),
+  description: z.string().trim().max(300).nullish(),
+});
 const IdParams = z.object({ id: z.string().uuid() });
 const Time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24-hour)');
 const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+const Uuids = z.array(z.string().uuid()).max(500);
+/** Recipient rules (see audience.ts). A school's own scope is enforced when they are resolved. */
+const AudienceRuleSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('role'),
+    codes: z.array(z.string().max(64)).min(1).max(50),
+    tenant_ids: Uuids.optional(),
+  }),
+  z.object({ type: z.literal('section'), ids: Uuids.min(1), primary_only: z.boolean().optional() }),
+  z.object({ type: z.literal('class'), ids: Uuids.min(1), primary_only: z.boolean().optional() }),
+  z.object({
+    type: z.literal('all_guardians'),
+    tenant_ids: Uuids.optional(),
+    primary_only: z.boolean().optional(),
+  }),
+  z.object({ type: z.literal('all_teachers'), tenant_ids: Uuids.optional() }),
+  z.object({ type: z.literal('all_staff'), tenant_ids: Uuids.optional() }),
+  z.object({ type: z.literal('schools'), tenant_ids: Uuids.optional() }),
+  z.object({
+    type: z.literal('people'),
+    items: z
+      .array(z.object({ kind: z.enum(['USER', 'GUARDIAN', 'TEACHER']), id: z.string().uuid() }))
+      .min(1)
+      .max(2000),
+  }),
+  z.object({ type: z.literal('lists'), ids: Uuids.min(1) }),
+  z.object({
+    type: z.literal('emails'),
+    items: z
+      .array(z.object({ email: Email, name: z.string().trim().max(160).nullish() }))
+      .min(1)
+      .max(5000),
+  }),
+]);
+const Audience = z.array(AudienceRuleSchema).max(30);
+const Attachment = z.object({
+  key: z.string().max(200),
+  name: z.string().max(150),
+  mime: z.string().max(120),
+  size: z.number().int().min(1),
+});
 const MailingBody = z
   .object({
     name: z.string().trim().min(1).max(150),
-    sender: z.enum(['SUBSCRIPTION', 'MARKETING', 'INFO', 'REMINDER']),
+    kind: z.enum(['SEND', 'SUBSCRIPTION']).optional(),
+    /** Chosen by the system when left out (Information for one-off emails). */
+    sender: z.enum(['SUBSCRIPTION', 'MARKETING', 'INFO', 'REMINDER', 'NOREPLY']).nullish(),
     fields: Fields.extend({ button_url: z.string().trim().url().max(500).nullish() }),
+    body: z.string().max(20_000).nullish(),
+    audience: Audience.nullish(),
+    attachments: z.array(Attachment).max(10).nullish(),
+    important: z.boolean().optional(),
     mode: z.enum(['MANUAL', 'AUTO']),
     frequency: z.enum(MAILING_FREQUENCY).nullish(),
     weekday: z.number().int().min(1).max(7).nullish(),
@@ -423,12 +485,14 @@ export function emailManageRoutes(deps: Deps) {
             to: body.to,
             recipientType: 'OTHER',
             storeBody: true,
-            unsubscribe: true,
+            unsubscribe: !m.important,
+            attachments: m.attachments,
             fields: {
               subject: `[Test] ${f.subject}`,
               headline: f.headline,
-              intro: f.intro,
-              highlights: f.highlights,
+              intro: f.intro ?? '',
+              body: m.body ?? undefined,
+              highlights: f.highlights ?? [],
               facts: [],
               button:
                 f.button_url && f.button_label
@@ -482,6 +546,239 @@ export function emailManageRoutes(deps: Deps) {
           await deleteMailing(deps, a.owner(req), params.id, a.actor(req));
           return undefined;
         },
+      }),
+
+      // ---- Recipients ---------------------------------------------------------------------------
+      defineRoute({
+        method: 'get',
+        path: `${a.prefix}/audience/options`,
+        summary: 'What the To field offers: roles, classes and sections, schools, lists',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.manage,
+        handler: async ({ req }) => ({ data: await audienceOptions(deps, a.owner(req)) }),
+      }),
+      defineRoute({
+        method: 'get',
+        path: `${a.prefix}/audience/people`,
+        summary: 'Search people to add one by one',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.manage,
+        query: z.object({ search: z.string().trim().min(2).max(100) }),
+        handler: async ({ query, req }) => ({
+          data: await searchPeople(deps, a.owner(req), query.search),
+        }),
+      }),
+      defineRoute({
+        method: 'post',
+        path: `${a.prefix}/audience/preview`,
+        summary: 'How many people the recipients reach now, and why some are left out',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.manage,
+        body: z.object({ audience: Audience, important: z.boolean().default(false) }),
+        handler: async ({ body, req }) => {
+          const r = await resolveAudience(deps, a.owner(req), body.audience, {
+            important: body.important,
+          });
+          return {
+            data: {
+              count: r.recipients.length,
+              skipped: r.skipped,
+              sample: r.recipients
+                .slice(0, 8)
+                .map((p) => ({ email: p.email, name: p.name, type: p.type })),
+            },
+          };
+        },
+      }),
+
+      // ---- Attachments --------------------------------------------------------------------------
+      defineRoute({
+        method: 'post',
+        path: `${a.prefix}/attachments`,
+        summary:
+          'Upload a file for an email being written (raw body, up to 10 MB; PDF, images, Office, CSV, text)',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.manage,
+        status: 201,
+        query: z.object({ filename: z.string().max(255).optional() }),
+        body: z.any(),
+        handler: async ({ body, query, req }) => ({
+          data: await storeAttachment(deps, a.owner(req), body, query.filename),
+        }),
+      }),
+
+      // ---- Test of an email being written (not saved) -------------------------------------------
+      defineRoute({
+        method: 'post',
+        path: `${a.prefix}/compose/test`,
+        summary: 'Send the email being written to one address (usually yourself) to check it',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.manage,
+        body: z.object({
+          to: Email,
+          fields: Fields.extend({ button_url: z.string().trim().url().max(500).nullish() }),
+          body: z.string().max(20_000).nullish(),
+          attachments: z.array(Attachment).max(10).nullish(),
+        }),
+        handler: async ({ body, req }) => {
+          checkAttachments(a.owner(req), body.attachments ?? []);
+          const f = body.fields;
+          const row = await deliver(deps, {
+            tenantId: a.owner(req),
+            templateKey: 'test',
+            sender: 'INFO',
+            to: body.to,
+            recipientType: 'OTHER',
+            storeBody: true,
+            unsubscribe: true,
+            attachments: body.attachments ?? undefined,
+            fields: {
+              subject: `[Test] ${f.subject}`,
+              headline: f.headline,
+              intro: f.intro,
+              body: body.body ?? undefined,
+              highlights: f.highlights,
+              facts: [],
+              button:
+                f.button_url && f.button_label
+                  ? { label: f.button_label, url: f.button_url }
+                  : undefined,
+              closing: f.closing ?? undefined,
+            },
+          });
+          return {
+            data: {
+              status: row.status,
+              reason_code: row.reasonCode,
+              reason_detail: row.reasonDetail,
+            },
+          };
+        },
+      }),
+
+      // ---- Subscriber lists ---------------------------------------------------------------------
+      defineRoute({
+        method: 'get',
+        path: `${a.prefix}/lists`,
+        summary: 'Subscriber lists with how many are on each',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.read,
+        handler: async ({ req }) => ({ data: await listLists(deps, a.owner(req)) }),
+      }),
+      defineRoute({
+        method: 'post',
+        path: `${a.prefix}/lists`,
+        summary: 'Create a subscriber list',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.manage,
+        status: 201,
+        body: ListBody,
+        handler: async ({ body, req }) => ({
+          data: await saveList(deps, a.owner(req), null, body, a.actor(req)),
+        }),
+      }),
+      defineRoute({
+        method: 'put',
+        path: `${a.prefix}/lists/:id`,
+        summary: 'Rename a subscriber list',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.manage,
+        params: IdParams,
+        body: ListBody,
+        handler: async ({ params, body, req }) => ({
+          data: await saveList(deps, a.owner(req), params.id, body, a.actor(req)),
+        }),
+      }),
+      defineRoute({
+        method: 'delete',
+        path: `${a.prefix}/lists/:id`,
+        summary: 'Delete a list no subscription email sends to',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.manage,
+        params: IdParams,
+        handler: async ({ params, req }) => {
+          await deleteList(deps, a.owner(req), params.id, a.actor(req));
+          return undefined;
+        },
+      }),
+      defineRoute({
+        method: 'get',
+        path: `${a.prefix}/lists/:id/members`,
+        summary: 'People on a list (or who left it, with their reason)',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.read,
+        params: IdParams,
+        query: PaginationQuery.extend({
+          status: z.enum(['SUBSCRIBED', 'UNSUBSCRIBED']).optional(),
+        }),
+        handler: async ({ params, query, req }) =>
+          listMembers(deps, a.owner(req), params.id, query),
+      }),
+      defineRoute({
+        method: 'post',
+        path: `${a.prefix}/lists/:id/members`,
+        summary: 'Add people to a list; people who unsubscribed are skipped unless resubscribe',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.manage,
+        params: IdParams,
+        body: z.object({
+          items: z
+            .array(
+              z.object({
+                email: Email,
+                name: z.string().trim().max(160).nullish(),
+                source: z.enum(SUBSCRIBER_SOURCE).default('MANUAL'),
+                source_id: z.string().uuid().nullish(),
+              }),
+            )
+            .min(1)
+            .max(5000),
+          resubscribe: z.boolean().default(false),
+        }),
+        handler: async ({ params, body, req }) => ({
+          data: await addToList(
+            deps,
+            a.owner(req),
+            params.id,
+            body.items,
+            body.resubscribe,
+            a.actor(req),
+          ),
+        }),
+      }),
+      defineRoute({
+        method: 'delete',
+        path: `${a.prefix}/lists/:id/members/:subscriberId`,
+        summary: 'Take someone off a list',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.manage,
+        params: z.object({ id: z.string().uuid(), subscriberId: z.string().uuid() }),
+        handler: async ({ params, req }) => {
+          await removeFromList(deps, a.owner(req), params.id, params.subscriberId, a.actor(req));
+          return undefined;
+        },
+      }),
+      defineRoute({
+        method: 'get',
+        path: `${a.prefix}/unsubscribes`,
+        summary: 'Everyone who left a list or stopped all emails, with the list and their reason',
+        tags: a.tags,
+        access: a.access,
+        permissions: a.read,
+        query: PaginationQuery,
+        handler: async ({ query, req }) => unsubscribes(deps, a.owner(req), query),
       }),
 
       // ---- Questions ---------------------------------------------------------------------------

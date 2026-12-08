@@ -10,6 +10,7 @@ import {
   tinyint,
   mysqlEnum,
   mysqlTable,
+  primaryKey,
   uniqueIndex,
   varchar,
 } from 'drizzle-orm/mysql-core';
@@ -19,6 +20,7 @@ import { createdAt, dt, id, ref, updatedAt } from './_columns.js';
 import { tenants } from './tenancy.js';
 
 export const EMAIL_STATUS = ['QUEUED', 'SENT', 'FAILED', 'SKIPPED'] as const;
+export const EMAIL_SERVER = ['SHARED', 'OWN'] as const;
 export const EMAIL_RECIPIENT_TYPE = [
   'GUARDIAN',
   'TEACHER',
@@ -67,6 +69,12 @@ export const emailMessages = mysqlTable(
     clickCount: int('click_count').notNull().default(0),
     helpful: mysqlEnum('helpful', ['YES', 'NO']),
     helpfulComment: varchar('helpful_comment', { length: 500 }),
+    /** Which mail server took it: the platform's shared one or the school's own (5 Dec 2026). */
+    server: mysqlEnum('server', EMAIL_SERVER),
+    /** Important emails skip unsubscribes and the school's daily limit. */
+    important: boolean('important').notNull().default(false),
+    /** The subscriber list the recipient came from (for "leave this list"). */
+    listId: ref('list_id'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -76,6 +84,7 @@ export const emailMessages = mysqlTable(
     uniqueIndex('email_messages_token_uq').on(t.tokenHash),
     index('email_messages_retry_idx').on(t.status, t.nextAttemptAt),
     index('email_messages_mailing_idx').on(t.mailingId, t.runId),
+    index('email_messages_server_status_sent_idx').on(t.tenantId, t.server, t.status, t.sentAt),
     uniqueIndex('email_messages_event_to_template_uq').on(
       t.sourceEventId,
       t.toEmail,
@@ -149,6 +158,28 @@ export const emailSubscribers = mysqlTable(
 
 export const MAILING_FREQUENCY = ['ONCE', 'DAILY', 'WEEKLY', 'MONTHLY'] as const;
 export const MAILING_STATUS = ['DRAFT', 'ACTIVE', 'PAUSED', 'FINISHED'] as const;
+/** SEND = a one-off email (now or at a set time); SUBSCRIPTION = repeats on a schedule. */
+export const MAILING_KIND = ['SEND', 'SUBSCRIPTION'] as const;
+
+/** Who an email goes to, worked out again at every send (see audience.ts). */
+export type AudienceRule =
+  | { type: 'role'; codes: string[]; tenant_ids?: string[] }
+  | { type: 'section'; ids: string[]; primary_only?: boolean }
+  | { type: 'class'; ids: string[]; primary_only?: boolean }
+  | { type: 'all_guardians'; tenant_ids?: string[]; primary_only?: boolean }
+  | { type: 'all_teachers'; tenant_ids?: string[] }
+  | { type: 'all_staff'; tenant_ids?: string[] }
+  | { type: 'schools'; tenant_ids?: string[] }
+  | { type: 'people'; items: { kind: 'USER' | 'GUARDIAN' | 'TEACHER'; id: string }[] }
+  | { type: 'lists'; ids: string[] }
+  | { type: 'emails'; items: { email: string; name?: string | null }[] };
+
+export interface MailingAttachment {
+  key: string;
+  name: string;
+  mime: string;
+  size: number;
+}
 
 export const emailMailings = mysqlTable(
   'email_mailings',
@@ -171,6 +202,12 @@ export const emailMailings = mysqlTable(
     nextRunAt: dt('next_run_at'),
     lastRunAt: dt('last_run_at'),
     status: mysqlEnum('status', MAILING_STATUS).notNull().default('DRAFT'),
+    kind: mysqlEnum('kind', MAILING_KIND).notNull().default('SUBSCRIPTION'),
+    audience: json('audience').$type<AudienceRule[]>(),
+    /** The message in a small Markdown subset (bold, italic, lists, links). */
+    body: mediumtext('body'),
+    attachments: json('attachments').$type<MailingAttachment[]>(),
+    important: boolean('important').notNull().default(false),
     createdBy: ref('created_by'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -189,6 +226,7 @@ export const emailMailingRuns = mysqlTable(
     tenantKey: ownerKey(),
     trigger: mysqlEnum('trigger', ['MANUAL', 'SCHEDULE']).notNull(),
     recipients: int('recipients').notNull().default(0),
+    skipped: int('skipped').notNull().default(0),
     startedAt: dt('started_at').notNull(),
   },
   (t) => [index('email_mailing_runs_mailing_idx').on(t.mailingId, t.startedAt)],
@@ -210,4 +248,37 @@ export const emailQueries = mysqlTable(
     createdAt: createdAt(),
   },
   (t) => [index('email_queries_owner_status_idx').on(t.tenantKey, t.status, t.createdAt)],
+);
+
+/** Named subscriber lists ("Newsletter", "Alumni"); a person can be on several (5 Dec 2026). */
+export const emailLists = mysqlTable(
+  'email_lists',
+  {
+    id: id(),
+    tenantKey: ownerKey(),
+    name: varchar('name', { length: 100 }).notNull(),
+    description: varchar('description', { length: 300 }),
+    createdBy: ref('created_by'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('email_lists_owner_name_uq').on(t.tenantKey, t.name)],
+);
+
+/** Who is on a list. Leaving a list keeps the row (so they are not added back by mistake). */
+export const emailListMembers = mysqlTable(
+  'email_list_members',
+  {
+    listId: ref('list_id').notNull(),
+    subscriberId: ref('subscriber_id').notNull(),
+    status: mysqlEnum('status', ['SUBSCRIBED', 'UNSUBSCRIBED']).notNull().default('SUBSCRIBED'),
+    unsubscribedAt: dt('unsubscribed_at'),
+    unsubscribeReason: mysqlEnum('unsubscribe_reason', UNSUBSCRIBE_REASON),
+    unsubscribeText: varchar('unsubscribe_text', { length: 500 }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ name: 'email_list_members_pk', columns: [t.listId, t.subscriberId] }),
+    index('email_list_members_subscriber_idx').on(t.subscriberId),
+  ],
 );

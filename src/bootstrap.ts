@@ -28,7 +28,7 @@ export function createDeps(
     (env.MAIL_DRIVER === 'memory'
       ? new MemoryMailer()
       : env.MAIL_DRIVER === 'smtp'
-        ? new SmtpMailer(() => new MailSettingsStore({ db, env }).loadSmtpConfig(), log)
+        ? new SmtpMailer((owner) => new MailSettingsStore({ db, env }, owner).loadSmtpConfig(), log)
         : new ConsoleMailer(log, env.MAIL_FROM, env.NODE_ENV === 'development'));
   return {
     env,

@@ -89,11 +89,20 @@ describe('switched-off parts', () => {
     const f: string[] = me.entitlements.features;
     for (const code of ['students', 'academics', 'attendance', 'examinations', 'fees', 'timetable'])
       expect(f, code).toContain(code);
-    for (const code of ['teachers.mobile_app', 'parent_portal', 'communication', 'custom_roles'])
+    for (const code of ['teachers.mobile_app', 'parent_portal', 'communication', 'custom_roles', 'email'])
       expect(f, code).not.toContain(code);
     expect(me.entitlements.access_mode).toBe('FULL');
     const detail = ok(await root.get(`/platform/tenants/${s.tenantId}`));
-    expect(detail.apps).toEqual({ teacher_app: false, parent_app: false });
+    expect(detail.apps).toEqual({ teacher_app: false, parent_app: false, email: false });
+  });
+
+  it('shows the school Email only while the Super Admin has it switched on', async () => {
+    const s = await newSchool();
+    const on = ok(await root.put(`/platform/tenants/${s.tenantId}/apps`, { email: true }));
+    expect(on.apps).toEqual({ teacher_app: false, parent_app: false, email: true });
+    expect(ok(await s.api.get('/auth/me')).entitlements.features).toContain('email');
+    ok(await root.put(`/platform/tenants/${s.tenantId}/apps`, { email: false }));
+    expect(ok(await s.api.get('/auth/me')).entitlements.features).not.toContain('email');
   });
 });
 
@@ -150,7 +159,7 @@ describe('Teacher app switch', () => {
     );
 
     const on = ok(await root.put(`/platform/tenants/${s.tenantId}/apps`, { teacher_app: true }));
-    expect(on.apps).toEqual({ teacher_app: true, parent_app: false });
+    expect(on.apps).toEqual({ teacher_app: true, parent_app: false, email: false });
     ok(await s.api.post(`/teachers/${t.id}/portal-access`, { password: PASSWORD }), 201);
     const signedIn = await signIn({ email, app: 'teacher' });
     expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);

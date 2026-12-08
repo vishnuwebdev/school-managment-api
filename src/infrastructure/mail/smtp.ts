@@ -13,6 +13,7 @@ export const REASON_CODES = [
   'RECIPIENT_REJECTED',
   'TEMPORARY_REJECT',
   'DAILY_LIMIT',
+  'SCHOOL_LIMIT',
   'OTHER',
 ] as const;
 export type ReasonCode = (typeof REASON_CODES)[number];
@@ -67,16 +68,19 @@ export interface SmtpConfig {
   senders: Partial<Record<SenderKind, SmtpSender>>;
 }
 
-/** Sends through the SMTP server saved in Settings → Email (Hostinger). */
+/**
+ * Sends through the SMTP server saved in Settings → Email (Hostinger), or through a school's own
+ * server when `message.owner` names one (deliver() decides which; see settings.ts mailRoute).
+ */
 export class SmtpMailer implements Mailer {
   private transports = new Map<string, Transporter>();
   constructor(
-    private readonly loadConfig: () => Promise<SmtpConfig | null>,
+    private readonly loadConfig: (owner: string | null) => Promise<SmtpConfig | null>,
     private readonly log: Logger,
   ) {}
 
   async send(m: MailMessage): Promise<{ messageId: string | null }> {
-    const cfg = await this.loadConfig();
+    const cfg = await this.loadConfig(m.owner ?? null);
     if (!cfg)
       throw new MailError(
         'MAIL_NOT_SET_UP',
@@ -111,11 +115,93 @@ export class SmtpMailer implements Mailer {
         text: m.text,
         html: m.html,
         headers: m.headers,
+        attachments: m.attachments,
       });
       return { messageId: info.messageId ?? null };
     } catch (err) {
       this.log.warn({ err, mail: { to: m.to, template: m.template } }, 'smtp send failed');
       throw classifySmtpError(err);
     }
+  }
+}
+
+export type ConnectionStep = 'LOOKUP' | 'CONNECT' | 'SECURE' | 'LOGIN';
+export interface ConnectionCheck {
+  ok: boolean;
+  /** Each step in order; steps after a failure are not run (ok: null). */
+  steps: { step: ConnectionStep; ok: boolean | null; detail: string | null }[];
+  /** The step that failed, in plain words with what to do. */
+  advice: string | null;
+  duration_ms: number;
+}
+
+const STEP_ADVICE: Record<ConnectionStep, string> = {
+  LOOKUP: 'The server name could not be found. Check the host (for Hostinger: smtp.hostinger.com).',
+  CONNECT:
+    'The server did not answer on this port. Check the port (465 for SSL, 587 for STARTTLS) and that the server allows connections.',
+  SECURE: 'The secure connection failed. Use SSL with port 465, or STARTTLS with port 587.',
+  LOGIN:
+    'The server rejected the login. Check the username (usually the full email address) and the password.',
+};
+
+/** Which step an error from nodemailer belongs to. */
+function stepOf(err: { code?: string; command?: string; message?: string }): ConnectionStep {
+  if (err.code === 'EDNS' || /ENOTFOUND|EAI_AGAIN/.test(err.message ?? '')) return 'LOOKUP';
+  if (err.code === 'EAUTH' || err.command === 'AUTH PLAIN' || err.command === 'AUTH LOGIN')
+    return 'LOGIN';
+  if (err.code === 'ETLS' || /ssl|tls|certificate|wrong version/i.test(err.message ?? ''))
+    return 'SECURE';
+  return 'CONNECT';
+}
+
+/**
+ * Tries the server step by step (find it, connect, secure the connection, log in) without
+ * sending anything, so an admin sees exactly where it breaks.
+ */
+export async function checkConnection(
+  cfg: Pick<SmtpConfig, 'host' | 'port' | 'secure' | 'user' | 'password'>,
+): Promise<ConnectionCheck> {
+  const started = Date.now();
+  const order: ConnectionStep[] = ['LOOKUP', 'CONNECT', 'SECURE', 'LOGIN'];
+  const done = (failed: ConnectionStep | null, detail: string | null): ConnectionCheck => {
+    const at = failed ? order.indexOf(failed) : order.length;
+    return {
+      ok: !failed,
+      steps: order.map((step, i) => ({
+        step,
+        ok: i < at ? true : i === at ? false : null,
+        detail: i === at ? detail : null,
+      })),
+      advice: failed ? STEP_ADVICE[failed] : null,
+      duration_ms: Date.now() - started,
+    };
+  };
+  const t = nodemailer.createTransport({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure === 'ssl',
+    ignoreTLS: cfg.secure === 'none',
+    requireTLS: cfg.secure === 'starttls',
+    auth: cfg.user ? { user: cfg.user, pass: cfg.password } : undefined,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
+  });
+  try {
+    await t.verify();
+    return done(null, null);
+  } catch (err) {
+    const e = (err ?? {}) as {
+      code?: string;
+      command?: string;
+      message?: string;
+      response?: string;
+    };
+    return done(
+      stepOf(e),
+      String(e.response ?? e.message ?? e.code ?? 'Unknown error').slice(0, 500),
+    );
+  } finally {
+    t.close();
   }
 }

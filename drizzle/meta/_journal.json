@@ -400,6 +400,13 @@
       "when": 1794700000000,
       "tag": "0056_email_suite",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "5",
+      "when": 1794800000000,
+      "tag": "0057_email_revamp",
+      "breakpoints": true
     }
   ]
 }

@@ -11,8 +11,8 @@ import type { Actor } from '../../platform/context.js';
 import { NotFoundError } from '../../shared/errors.js';
 import { addDays } from '../../shared/time.js';
 import { deliver, messageByToken } from './deliver.js';
-import { MailSettingsStore } from './settings.js';
-import { REASON_LABELS } from './email.service.js';
+import { mailRoute } from './settings.js';
+import { REASON_LABELS, reasonHint } from './email.service.js';
 import { TEMPLATE_DEFS, isTemplateKey, keysFor, ownerKey, resolveTemplates } from './templates.js';
 
 const m = emailMessages;
@@ -112,6 +112,15 @@ export async function emailMetrics(deps: Deps, tenantId: string | null, days: nu
     .where(where)
     .groupBy(istDay)
     .orderBy(istDay);
+
+  // Sent per day per action ("Fee invoice", "Notice", … and "Your emails" for anything written
+  // by hand) so an admin sees which action sends the most, and when.
+  const action = sql<string>`CASE WHEN ${m.mailingId} IS NOT NULL THEN 'own' ELSE ${m.templateKey} END`;
+  const byActionRows = await deps.db
+    .select({ day: istDay, action, n: count() })
+    .from(m)
+    .where(and(where, eq(m.status, 'SENT')))
+    .groupBy(istDay, action);
 
   const reasons = await deps.db
     .select({ code: m.reasonCode, n: count() })
@@ -275,7 +284,7 @@ export async function emailMetrics(deps: Deps, tenantId: string | null, days: nu
       .select({ at: sql<Date | null>`MIN(${emailMailings.nextRunAt})` })
       .from(emailMailings)
       .where(and(eq(emailMailings.tenantKey, tk), eq(emailMailings.status, 'ACTIVE'))),
-    new MailSettingsStore(deps).loadSmtpConfig(),
+    mailRoute(deps, tenantId).then((r) => r.store.loadSmtpConfig()),
   ]);
   const ownKeys = keysFor(tenantId);
   const setup = {
@@ -307,9 +316,20 @@ export async function emailMetrics(deps: Deps, tenantId: string | null, days: nu
       opened: Number(r.opened),
       clicked: Number(r.clicked),
     })),
+    trend_by_action: byActionRows.map((r) => ({
+      day: String(r.day).slice(0, 10),
+      action: String(r.action),
+      action_label: actionLabel(String(r.action)),
+      sent: Number(r.n),
+    })),
     failure_reasons: reasons
       .filter((r) => r.code)
-      .map((r) => ({ reason_code: r.code!, reason_label: REASON_LABELS[r.code!], count: r.n }))
+      .map((r) => ({
+        reason_code: r.code!,
+        reason_label: REASON_LABELS[r.code!],
+        reason_hint: reasonHint(r.code!, null),
+        count: r.n,
+      }))
       .sort((a, b) => b.count - a.count),
     templates,
     feedback: comments.map((c) => ({
@@ -327,6 +347,14 @@ export async function emailMetrics(deps: Deps, tenantId: string | null, days: nu
       .map((r) => ({ reason: r.reason ?? 'OTHER', count: r.n }))
       .sort((a, b) => b.count - a.count),
   };
+}
+
+/** Name of an action key from trend_by_action. */
+function actionLabel(key: string) {
+  if (key === 'own') return 'Your emails';
+  if (key === 'test') return 'Test emails';
+  if (key === 'query_answer') return 'Answers to questions';
+  return isTemplateKey(key) ? TEMPLATE_DEFS[key].name : key;
 }
 
 // ---- Votes and questions from the public pages ------------------------------------------------

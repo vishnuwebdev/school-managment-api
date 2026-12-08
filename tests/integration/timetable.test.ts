@@ -171,6 +171,15 @@ const grid = async (sectionId: string) =>
 const cellsOf = (g: Json, periodId: string) =>
   g.periods.find((p: Json) => p.id === periodId).cells as Json[];
 
+describe('teaching days', () => {
+  it('a new school teaches Monday to Saturday by default', async () => {
+    const s = await ok(await api.get('/timetable/settings'));
+    expect(s.working_days).toEqual([1, 2, 3, 4, 5, 6]);
+    // The tests below count lessons on a Monday-to-Friday week.
+    await ok(await api.patch('/timetable/settings', { version: s.version, working_days: [1, 2, 3, 4, 5] }));
+  });
+});
+
 describe('periods carry their lesson: the week is always filled', () => {
   let p1: Json;
 

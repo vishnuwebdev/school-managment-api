@@ -79,6 +79,11 @@ const EnvSchema = z.object({
   CACHE_TTL_SECONDS: z.coerce.number().int().nonnegative().default(60),
   OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
   DOCS_ENABLED: bool.optional(),
+  /**
+   * Lets the Super Admin wipe a school's data back to "just set up" (for testing). Off unless
+   * set; keep it off on production.
+   */
+  ALLOW_SCHOOL_WIPE: bool.default(false),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

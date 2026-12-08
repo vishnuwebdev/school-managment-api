@@ -14,10 +14,13 @@ import {
 import { uuidv7 } from 'uuidv7';
 import type { Deps } from '../../container.js';
 import {
+  emailListMembers,
   emailMailingRuns,
   emailMailings,
   emailMessages,
   emailSubscribers,
+  type AudienceRule,
+  type MailingAttachment,
   guardians,
   memberships,
   roleAssignments,
@@ -37,6 +40,8 @@ import { deliver, messageByToken, retryDue } from './deliver.js';
 import { sendDueNotices, sendFeeReminders } from './actions.js';
 import { checkBounces } from './bounces.js';
 import { ownerKey } from './templates.js';
+import { resolveAudience } from './audience.js';
+import { checkAttachments } from './attachments.js';
 
 export type Mailing = typeof emailMailings.$inferSelect;
 export type Subscriber = typeof emailSubscribers.$inferSelect;
@@ -363,10 +368,32 @@ export async function unsubscribeByToken(
   token: string,
   reason: Subscriber['unsubscribeReason'],
   text: string | null,
+  scope: 'LIST' | 'ALL' = 'ALL',
 ) {
   const msg = await messageByToken(deps, token);
   if (!msg?.toEmail) return null;
   const tk = ownerKey(msg.tenantId);
+  if (scope === 'LIST' && msg.listId) {
+    // "Leave this list": only that list; other lists and one-off emails still arrive.
+    const [sub] = await deps.db
+      .select({ id: emailSubscribers.id })
+      .from(emailSubscribers)
+      .where(and(eq(emailSubscribers.tenantKey, tk), eq(emailSubscribers.email, msg.toEmail)));
+    if (sub) {
+      await deps.db
+        .update(emailListMembers)
+        .set({
+          status: 'UNSUBSCRIBED',
+          unsubscribedAt: deps.clock.now(),
+          unsubscribeReason: reason,
+          unsubscribeText: text?.slice(0, 500) || null,
+        })
+        .where(
+          and(eq(emailListMembers.listId, msg.listId), eq(emailListMembers.subscriberId, sub.id)),
+        );
+      return msg;
+    }
+  }
   const values = {
     status: 'UNSUBSCRIBED' as const,
     unsubscribedAt: deps.clock.now(),
@@ -386,8 +413,13 @@ export async function unsubscribeByToken(
 
 export interface MailingInput {
   name: string;
-  sender: SenderKind;
+  sender?: SenderKind | null;
   fields: Mailing['fields'];
+  kind?: 'SEND' | 'SUBSCRIPTION';
+  audience?: AudienceRule[] | null;
+  body?: string | null;
+  attachments?: MailingAttachment[] | null;
+  important?: boolean;
   mode: 'MANUAL' | 'AUTO';
   frequency?: Mailing['frequency'];
   weekday?: number | null;
@@ -407,6 +439,7 @@ export async function presentMailings(deps: Deps, rows: Mailing[]) {
           failed: sql<number>`SUM(${emailMessages.status} = 'FAILED')`,
           opened: sql<number>`SUM(${emailMessages.firstOpenedAt} IS NOT NULL)`,
           clicked: sql<number>`SUM(${emailMessages.firstClickedAt} IS NOT NULL)`,
+          unsubscribed: sql<number>`SUM(${emailMessages.id} IN (SELECT ${emailSubscribers.unsubscribeMessageId} FROM ${emailSubscribers} WHERE ${emailSubscribers.unsubscribeMessageId} IS NOT NULL))`,
         })
         .from(emailMessages)
         .where(inArray(emailMessages.mailingId, ids))
@@ -419,13 +452,37 @@ export async function presentMailings(deps: Deps, rows: Mailing[]) {
         .where(inArray(emailMailingRuns.mailingId, ids))
         .groupBy(emailMailingRuns.mailingId)
     : [];
+  // The latest run of each: how many it went to and how many were left out.
+  const lastRun = ids.length
+    ? (
+        await deps.db
+          .select({
+            id: emailMailingRuns.mailingId,
+            recipients: emailMailingRuns.recipients,
+            skipped: emailMailingRuns.skipped,
+            startedAt: emailMailingRuns.startedAt,
+          })
+          .from(emailMailingRuns)
+          .where(inArray(emailMailingRuns.mailingId, ids))
+          .orderBy(desc(emailMailingRuns.startedAt))
+      ).filter((r, i, a) => a.findIndex((x) => x.id === r.id) === i)
+    : [];
   return rows.map((m) => {
     const s = stats.find((x) => x.id === m.id);
     return {
       id: m.id,
       name: m.name,
+      kind: m.kind,
       sender: m.sender,
       fields: m.fields,
+      body: m.body,
+      audience: m.audience ?? [],
+      attachments: m.attachments ?? [],
+      important: m.important,
+      last_recipients: lastRun.find((r) => r.id === m.id)?.recipients ?? null,
+      last_skipped: lastRun.find((r) => r.id === m.id)?.skipped ?? null,
+      unsubscribed: Number(s?.unsubscribed ?? 0),
+      delivered: Number(s?.sent ?? 0),
       mode: m.mode,
       frequency: m.frequency,
       weekday: m.weekday,
@@ -464,12 +521,22 @@ async function loadMailing(deps: Deps, tenantId: string | null, id: string) {
   return m;
 }
 
+/** Which address sends it when the writer does not choose: replies to one-off emails reach the office. */
+const defaultSender = (kind: 'SEND' | 'SUBSCRIPTION'): SenderKind =>
+  kind === 'SEND' ? 'INFO' : 'SUBSCRIPTION';
+
 function scheduleValues(input: MailingInput) {
   const auto = input.mode === 'AUTO';
+  const kind = input.kind ?? 'SUBSCRIPTION';
   return {
     name: input.name.trim(),
-    sender: input.sender,
+    kind,
+    sender: input.sender ?? defaultSender(kind),
     fields: input.fields,
+    body: input.body?.trim() || null,
+    audience: input.audience ?? null,
+    attachments: input.attachments ?? null,
+    important: input.important ?? false,
     mode: input.mode,
     frequency: auto ? (input.frequency ?? 'ONCE') : null,
     weekday: auto && input.frequency === 'WEEKLY' ? (input.weekday ?? 1) : null,
@@ -486,6 +553,7 @@ export async function createMailing(
   input: MailingInput,
   actor: Actor,
 ) {
+  checkAttachments(tenantId, input.attachments ?? []);
   const id = uuidv7();
   await deps.db.insert(emailMailings).values({
     id,
@@ -512,6 +580,7 @@ export async function updateMailing(
   actor: Actor,
 ) {
   const m = await loadMailing(deps, tenantId, id);
+  checkAttachments(tenantId, input.attachments ?? []);
   const v = scheduleValues(input);
   // A running schedule picks up the new timing at once.
   const nextRun =
@@ -600,13 +669,12 @@ export async function deleteMailing(deps: Deps, tenantId: string | null, id: str
 /** "Send now": queued as an event so a big list is sent by the worker, not the request. */
 export async function requestSend(deps: Deps, tenantId: string | null, id: string, actor: Actor) {
   const m = await loadMailing(deps, tenantId, id);
-  const [{ n }] = (await deps.db
-    .select({ n: count() })
-    .from(emailSubscribers)
-    .where(
-      and(eq(emailSubscribers.tenantKey, m.tenantKey), eq(emailSubscribers.status, 'SUBSCRIBED')),
-    )) as [{ n: number }];
-  if (!n) throw new BusinessRuleError('INVALID_STATE', 'Add subscribers before sending');
+  const n = (await recipientsOf(deps, m)).recipients.length;
+  if (!n)
+    throw new BusinessRuleError(
+      'INVALID_STATE',
+      m.audience ? 'Nobody to send to: add recipients first' : 'Add subscribers before sending',
+    );
   await deps.db.transaction(async (tx) => {
     await publishEvent(tx, actor, {
       tenantId,
@@ -629,12 +697,9 @@ export async function requestSend(deps: Deps, tenantId: string | null, id: strin
 export async function runMailing(deps: Deps, mailingId: string, trigger: 'MANUAL' | 'SCHEDULE') {
   const [m] = await deps.db.select().from(emailMailings).where(eq(emailMailings.id, mailingId));
   if (!m) return null;
-  const subs = await deps.db
-    .select()
-    .from(emailSubscribers)
-    .where(
-      and(eq(emailSubscribers.tenantKey, m.tenantKey), eq(emailSubscribers.status, 'SUBSCRIBED')),
-    );
+  // Worked out again at every run: new group members are in, people who unsubscribed are out.
+  const { recipients: subs, skipped } = await recipientsOf(deps, m);
+  const skippedTotal = skipped.no_email + skipped.unsubscribed + skipped.email_off;
   const runId = uuidv7();
   const now = deps.clock.now();
   await deps.db.insert(emailMailingRuns).values({
@@ -643,6 +708,7 @@ export async function runMailing(deps: Deps, mailingId: string, trigger: 'MANUAL
     tenantKey: m.tenantKey,
     trigger,
     recipients: subs.length,
+    skipped: skippedTotal,
     startedAt: now,
   });
   await deps.db.update(emailMailings).set({ lastRunAt: now }).where(eq(emailMailings.id, m.id));
@@ -656,16 +722,20 @@ export async function runMailing(deps: Deps, mailingId: string, trigger: 'MANUAL
       sender: m.sender,
       to: s.email,
       toName: s.name,
-      recipientType: 'SUBSCRIBER',
+      recipientType: s.type,
       recipientId: s.id,
       mailingId: m.id,
       runId,
+      listId: s.listId,
+      important: m.important,
       storeBody: true,
-      unsubscribe: true,
+      // Important emails (school closed tomorrow) carry no unsubscribe link.
+      unsubscribe: !m.important,
       fields: {
         subject: f.subject,
         headline: f.headline,
-        intro: f.intro,
+        intro: f.intro ?? '',
+        body: m.body ?? undefined,
         highlights: f.highlights,
         facts: [],
         button:
@@ -675,6 +745,28 @@ export async function runMailing(deps: Deps, mailingId: string, trigger: 'MANUAL
     });
   }
   return { runId, recipients: subs.length };
+}
+
+/** Who a mailing goes to now. Mailings from before recipient rules go to the old subscriber list. */
+export async function recipientsOf(deps: Deps, m: Mailing) {
+  const owner = m.tenantKey || null;
+  if (m.audience) return resolveAudience(deps, owner, m.audience, { important: m.important });
+  const subs = await deps.db
+    .select()
+    .from(emailSubscribers)
+    .where(
+      and(eq(emailSubscribers.tenantKey, m.tenantKey), eq(emailSubscribers.status, 'SUBSCRIBED')),
+    );
+  return {
+    recipients: subs.map((s) => ({
+      email: s.email,
+      name: s.name,
+      type: 'SUBSCRIBER' as const,
+      id: s.id,
+      listId: null,
+    })),
+    skipped: { no_email: 0, unsubscribed: 0, email_off: 0, duplicate: 0 },
+  };
 }
 
 /** Starts every automatic mailing that is due. Each is claimed first so it runs once. */

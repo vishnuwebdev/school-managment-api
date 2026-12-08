@@ -34,6 +34,7 @@ import { schoolPaymentRoutes } from './modules/school-payments/school-payments.r
 import { emailRoutes } from './modules/email/email.routes.js';
 import { emailManageRoutes } from './modules/email/manage.routes.js';
 import { publicEmailRoutes } from './modules/email/public.js';
+import { emailServerRoutes } from './modules/email/servers.routes.js';
 import { planRoutes } from './modules/plans/plans.routes.js';
 import { catalogRoutes } from './modules/catalog/catalog.routes.js';
 import { authRoutes } from './modules/identity/auth.routes.js';
@@ -115,6 +116,11 @@ export function createApp(deps: Deps, svc: Services, opts: AppOptions = {}): Exp
     '/api/v1/tenants/current/branding',
     express.raw({ type: ALLOWED_IMAGE_TYPES, limit: '6mb' }),
   );
+  // So is the agency email logo (all image types, so WebP/SVG get a clear "use PNG or JPEG" error).
+  app.use('/api/v1/platform/email/logo', express.raw({ type: ALLOWED_IMAGE_TYPES, limit: '6mb' }));
+  // Email attachments: any type here; email/attachments.ts checks what the bytes really are.
+  for (const path of ['/api/v1/email/attachments', '/api/v1/platform/email/attachments'])
+    app.use(path, express.raw({ type: () => true, limit: '11mb' }));
   // Student photos and documents are raw bodies too.
   app.use(
     '/api/v1/students',
@@ -173,6 +179,7 @@ export function createApp(deps: Deps, svc: Services, opts: AppOptions = {}): Exp
     ...emailRoutes(svc.email),
     ...emailManageRoutes(deps),
     ...publicEmailRoutes(deps),
+    ...emailServerRoutes(deps),
     ...auditRoutes(deps),
     ...classOverviewRoutes(svc.classOverview),
     ...academicRoutes(svc.academic),

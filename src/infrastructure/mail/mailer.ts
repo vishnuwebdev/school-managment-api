@@ -14,6 +14,10 @@ export interface MailMessage {
   from?: string;
   replyTo?: string;
   headers?: Record<string, string>;
+  /** Files sent with the email. */
+  attachments?: { filename: string; content: Buffer; contentType: string }[];
+  /** Whose mail server sends it: a school id (its own server) or null (the shared server). */
+  owner?: string | null;
   /** Template id for providers that support templates, and for tests. */
   template: string;
   data: Record<string, unknown>;

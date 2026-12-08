@@ -231,6 +231,70 @@ describe('logo for email headers', () => {
   });
 });
 
+describe('agency email logo', () => {
+  const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  const upload = (body: Buffer, type = 'image/png') =>
+    h.http
+      .put('/api/v1/platform/email/logo?filename=logo.png')
+      .set('Authorization', `Bearer ${root.token}`)
+      .set('Content-Type', type)
+      .send(body);
+
+  it('defaults to the platform logo, switches to an upload, and falls back when it is removed', async () => {
+    const saved = ok(
+      await root.put('/platform/email/settings', {
+        ...SETTINGS,
+        brand: { ...SETTINGS.brand, logo_source: 'platform' },
+      }),
+    );
+    expect(saved.brand).toMatchObject({ logo_source: 'platform', logo_upload_url: null });
+    expect((await new MailSettingsStore(h.deps).brand()).logo_url).toBe(
+      saved.brand.logo_platform_url,
+    );
+    const platformPng = await h.http.get('/api/v1/e/platform-logo.png');
+    expect(platformPng.status).toBe(200);
+    expect(platformPng.headers['content-type']).toContain('image/png');
+
+    expect(
+      (await upload(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'image/svg+xml'))
+        .status,
+    ).toBe(422);
+    const up = await upload(PNG);
+    expect(up.status, JSON.stringify(up.body)).toBe(200);
+    expect(up.body.data.brand.logo_source).toBe('upload');
+    expect((await new MailSettingsStore(h.deps).brand()).logo_url).toBe(
+      up.body.data.brand.logo_upload_url,
+    );
+    const served = await h.http.get('/api/v1/e/agency-logo');
+    expect(served.status).toBe(200);
+    expect(served.headers['content-type']).toContain('image/png');
+
+    // Saving the form keeps the upload.
+    const again = ok(
+      await root.put('/platform/email/settings', {
+        ...SETTINGS,
+        brand: { ...SETTINGS.brand, logo_source: 'upload' },
+      }),
+    );
+    expect(again.brand.logo_upload_url).toBe(up.body.data.brand.logo_upload_url);
+
+    const removed = ok(await root.delete('/platform/email/logo'));
+    expect(removed.brand).toMatchObject({ logo_source: 'platform', logo_upload_url: null });
+    expect((await h.http.get('/api/v1/e/agency-logo')).status).toBe(404);
+  });
+
+  it('needs a link when the link option is chosen', async () => {
+    const res = await root.put('/platform/email/settings', {
+      ...SETTINGS,
+      brand: { ...SETTINGS.brand, logo_source: 'link' },
+    });
+    expect(res.status).toBe(422);
+  });
+});
+
 describe('sent-email log', () => {
   let a: { tenantId: string; email: string; api: Api };
   let b: { tenantId: string; email: string; api: Api };

@@ -1,13 +1,25 @@
 import { and, eq, isNotNull, lte, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { Deps } from '../../container.js';
-import { emailMessages, tenantSettings, tenants } from '../../db/schema/index.js';
+import {
+  emailMailings,
+  emailMessages,
+  tenantSettings,
+  tenants,
+  type MailingAttachment,
+} from '../../db/schema/index.js';
 import type { SenderKind } from '../../infrastructure/mail/mailer.js';
 import { classifySmtpError } from '../../infrastructure/mail/smtp.js';
 import { randomToken, sha256 } from '../../shared/crypto.js';
 import { addMinutes, nextIstMidnight } from '../../shared/time.js';
 import { renderEmail, type EmailExtras, type EmailFields } from './layout.js';
-import { MailSettingsStore, sentTodayCount, type Brand } from './settings.js';
+import {
+  MailSettingsStore,
+  mailRoute,
+  schoolSentTodayOnShared,
+  sentTodayCount,
+  type Brand,
+} from './settings.js';
 
 export type EmailMessageRow = typeof emailMessages.$inferSelect;
 export type RecipientType = EmailMessageRow['recipientType'];
@@ -41,7 +53,16 @@ export interface DeliverInput {
   skip?: { code: 'EMAIL_OFF' | 'UNSUBSCRIBED'; detail: string };
   /** Kept for drivers/tests that look at it (invitation token, …); never stored. */
   data?: Record<string, unknown>;
+  /** Skips unsubscribes and the school's daily limit (urgent notices). */
+  important?: boolean;
+  /** The subscriber list the recipient came from. */
+  listId?: string | null;
+  /** Files to send (stored with FileStorage). Mailings load theirs again on a retry. */
+  attachments?: MailingAttachment[];
 }
+
+/** Account emails are never held by a school's daily limit. */
+const NEVER_HELD = new Set(['invitation', 'password_reset', 'test', 'query_answer']);
 
 /** The school's logo, colours and contact details; the agency brand when `tenantId` is null. */
 export async function brandFor(
@@ -111,6 +132,8 @@ export async function deliver(deps: Deps, input: DeliverInput): Promise<EmailMes
     mailingId: input.mailingId ?? null,
     runId: input.runId ?? null,
     tokenHash: token ? sha256(token) : null,
+    important: input.important ?? false,
+    listId: input.listId ?? null,
   };
 
   if (!to || input.skip) {
@@ -129,10 +152,14 @@ export async function deliver(deps: Deps, input: DeliverInput): Promise<EmailMes
   const extras: EmailExtras = {};
   if (token) {
     const u = trackingUrls(deps, token);
-    if (fields.button) {
-      links = [fields.button.url];
-      fields = { ...fields, button: { ...fields.button, url: u.click(0) } };
-    }
+    const tracked: string[] = [];
+    // Each link gets a tracked address by position; past 20 the original is kept (route limit).
+    const track = (url: string) => (tracked.length > 20 ? url : u.click(tracked.push(url) - 1));
+    if (fields.button)
+      fields = { ...fields, button: { ...fields.button, url: track(fields.button.url) } };
+    extras.mapLink = track;
+    // `links` is read after rendering (the body's links are added while it renders).
+    links = tracked;
     Object.assign(extras, {
       pixelUrl: u.pixel,
       helpfulYesUrl: u.yes,
@@ -142,6 +169,7 @@ export async function deliver(deps: Deps, input: DeliverInput): Promise<EmailMes
     });
   }
   const { html, text } = renderEmail(await brandFor(deps, input.tenantId), fields, extras);
+  if (links && !links.length) links = null;
 
   // A retried event finds its earlier row (unique on event, address, template).
   await deps.db
@@ -162,6 +190,7 @@ export async function deliver(deps: Deps, input: DeliverInput): Promise<EmailMes
     text,
     data: input.data ?? {},
     unsubscribeUrl: extras.unsubscribeUrl,
+    attachments: input.attachments,
   });
 }
 
@@ -186,16 +215,47 @@ async function findEventRow(
 async function sendRow(
   deps: Deps,
   row: EmailMessageRow,
-  body: { html: string; text: string; data: Record<string, unknown>; unsubscribeUrl?: string },
+  body: {
+    html: string;
+    text: string;
+    data: Record<string, unknown>;
+    unsubscribeUrl?: string;
+    attachments?: MailingAttachment[];
+  },
 ): Promise<EmailMessageRow> {
   const now = deps.clock.now();
   const attempts = row.attempts + 1;
   // A test send reports its result at once instead of waiting for a retry.
   const canRetry = row.bodyHtml !== null && attempts < MAX_ATTEMPTS && row.templateKey !== 'test';
-  const settings = new MailSettingsStore(deps);
-  const sender = await settings.sender(row.sender);
+  const route = await mailRoute(deps, row.tenantId);
+  const sender = await route.store.sender(row.sender);
+  const server = route.server;
+  if (row.server !== server)
+    await deps.db.update(emailMessages).set({ server }).where(eq(emailMessages.id, row.id));
+
+  // The school's own allowance on the shared server (set by the super admin).
+  if (
+    server === 'SHARED' &&
+    row.tenantId &&
+    route.dailyLimit !== null &&
+    !row.important &&
+    !NEVER_HELD.has(row.templateKey) &&
+    (await schoolSentTodayOnShared(deps, row.tenantId, now)) >= route.dailyLimit
+  ) {
+    await deps.db
+      .update(emailMessages)
+      .set({
+        status: row.bodyHtml !== null ? 'QUEUED' : 'FAILED',
+        reasonCode: 'SCHOOL_LIMIT',
+        reasonDetail: `School daily limit of ${route.dailyLimit} reached: sends after midnight IST`,
+        nextAttemptAt: row.bodyHtml !== null ? nextIstMidnight(now) : null,
+      })
+      .where(eq(emailMessages.id, row.id));
+    return byId(deps, row.id);
+  }
 
   if (
+    server === 'SHARED' &&
     sender.dailyLimit !== null &&
     (await sentTodayCount(deps, row.sender, now)) >= sender.dailyLimit
   ) {
@@ -218,8 +278,13 @@ async function sendRow(
       text: body.text,
       html: body.html,
       sender: row.sender,
-      from: sender.from,
-      replyTo: sender.replyTo,
+      from: await fromFor(deps, row.tenantId, server, sender.from ?? sender.loginAddress),
+      replyTo: sender.replyTo ?? (await schoolReplyTo(deps, row.tenantId, server)),
+      owner: server === 'OWN' ? row.tenantId : null,
+      attachments: await loadAttachments(
+        deps,
+        body.attachments ?? (await mailingAttachments(deps, row.mailingId)),
+      ),
       template: row.templateKey,
       data: body.data,
       headers: body.unsubscribeUrl ? { 'List-Unsubscribe': `<${body.unsubscribeUrl}>` } : undefined,
@@ -331,4 +396,54 @@ export async function messageByToken(deps: Deps, token: string) {
     .from(emailMessages)
     .where(eq(emailMessages.tokenHash, sha256(token)));
   return row ?? null;
+}
+
+/**
+ * On the shared server a school's email carries the school's name ("St. Mary's <noreply@…>") so
+ * parents see who it is from; the address stays the platform's (it is the one allowed to send).
+ */
+async function fromFor(
+  deps: Deps,
+  tenantId: string | null,
+  server: 'SHARED' | 'OWN',
+  from: string | undefined,
+) {
+  if (!tenantId || server === 'OWN' || !from) return from;
+  const address = from.match(/<([^>]+)>/)?.[1] ?? from;
+  const [t] = await deps.db
+    .select({ name: tenants.name })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId));
+  return t ? `"${t.name.replace(/["\\\r\n]/g, '')}" <${address}>` : from;
+}
+
+/** Replies to a school's email on the shared server go to the school, not the platform. */
+async function schoolReplyTo(deps: Deps, tenantId: string | null, server: 'SHARED' | 'OWN') {
+  if (!tenantId || server === 'OWN') return undefined;
+  const [t] = await deps.db
+    .select({ email: tenants.contactEmail })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId));
+  return t?.email ?? undefined;
+}
+
+async function mailingAttachments(deps: Deps, mailingId: string | null) {
+  if (!mailingId) return undefined;
+  const [m] = await deps.db
+    .select({ a: emailMailings.attachments })
+    .from(emailMailings)
+    .where(eq(emailMailings.id, mailingId));
+  return m?.a ?? undefined;
+}
+
+/** Reads attachment files; a file missing from storage is left out rather than failing the email. */
+async function loadAttachments(deps: Deps, list: MailingAttachment[] | undefined) {
+  if (!list?.length) return undefined;
+  const out: { filename: string; content: Buffer; contentType: string }[] = [];
+  for (const a of list) {
+    const content = await deps.storage.get(a.key);
+    if (content) out.push({ filename: a.name, content, contentType: a.mime });
+    else deps.log.warn({ key: a.key }, 'email attachment missing from storage');
+  }
+  return out;
 }

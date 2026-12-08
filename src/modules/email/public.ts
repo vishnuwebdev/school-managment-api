@@ -1,7 +1,8 @@
 import type { Response } from 'express';
 import { z } from 'zod';
 import type { Deps } from '../../container.js';
-import { UNSUBSCRIBE_REASON } from '../../db/schema/index.js';
+import { eq } from 'drizzle-orm';
+import { emailLists, UNSUBSCRIBE_REASON } from '../../db/schema/index.js';
 import { defineRoute } from '../../http/route.js';
 import { brandFor, messageByToken, recordClick, recordOpen } from './deliver.js';
 import { askQuestion, recordVote } from './insights.js';
@@ -141,6 +142,7 @@ export function publicEmailRoutes(deps: Deps) {
       params: z.object({ token: Token }),
       query: z.object({
         confirm: z.literal('1').optional(),
+        scope: z.enum(['LIST', 'ALL']).optional(),
         reason: z.enum(UNSUBSCRIBE_REASON).optional(),
         text: z.string().max(500).optional(),
       }),
@@ -148,23 +150,46 @@ export function publicEmailRoutes(deps: Deps) {
         const msg = await messageByToken(deps, params.token);
         if (!msg?.toEmail) return gone(res);
         const brand = await brandFor(deps, msg.tenantId);
+        const [list] = msg.listId
+          ? await deps.db
+              .select({ name: emailLists.name })
+              .from(emailLists)
+              .where(eq(emailLists.id, msg.listId))
+          : [];
         // Mail scanners open links without the form: only the confirmed form unsubscribes.
         if (query.confirm) {
-          await unsubscribeByToken(deps, params.token, query.reason ?? 'OTHER', query.text ?? null);
+          const scope = list && query.scope !== 'ALL' ? 'LIST' : 'ALL';
+          await unsubscribeByToken(
+            deps,
+            params.token,
+            query.reason ?? 'OTHER',
+            query.text ?? null,
+            scope,
+          );
           return page(
             res,
             brand,
             'Unsubscribed',
-            `<h1>You’re unsubscribed</h1><p><b>${esc(msg.toEmail)}</b> won’t get mailings from ${esc(brand.name)} any more.</p>
+            scope === 'LIST'
+              ? `<h1>You’ve left “${esc(list!.name)}”</h1><p><b>${esc(msg.toEmail)}</b> won’t get emails from this list any more.</p>
+<p class="muted">You may still get other emails from ${esc(brand.name)}, and important messages about your account or your child.</p>`
+              : `<h1>You’re unsubscribed</h1><p><b>${esc(msg.toEmail)}</b> won’t get emails from ${esc(brand.name)} any more.</p>
 <p class="muted">Important messages about your account or your child (such as fee invoices) may still be sent.</p>`,
           );
         }
+        const choice = list
+          ? `<p><b>What would you like to stop?</b></p>
+<label><input type="radio" name="scope" value="LIST" checked> Only “${esc(list.name)}”</label>
+<label><input type="radio" name="scope" value="ALL"> All emails from ${esc(brand.name)}</label>
+<p style="margin-top:16px">Tell us why (optional):</p>`
+          : `<p>Stop emails from ${esc(brand.name)} to <b>${esc(msg.toEmail)}</b>. Tell us why (optional):</p>`;
         return page(
           res,
           brand,
           'Unsubscribe',
-          `<h1>Unsubscribe?</h1><p>Stop mailings from ${esc(brand.name)} to <b>${esc(msg.toEmail)}</b>. Tell us why (optional):</p>
+          `<h1>Unsubscribe?</h1>${list ? `<p>Email: <b>${esc(msg.toEmail)}</b></p>` : ''}
 <form method="get"><input type="hidden" name="confirm" value="1">
+${choice}
 ${Object.entries(REASON_TEXT)
   .map(([k, v]) => `<label><input type="radio" name="reason" value="${k}"> ${esc(v)}</label>`)
   .join('\n')}

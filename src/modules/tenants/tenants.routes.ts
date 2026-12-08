@@ -162,6 +162,30 @@ export function platformTenantRoutes(tenantsSvc: TenantService, entitlements: En
       }),
     }),
     defineRoute({
+      method: 'get',
+      path: '/platform/school-wipe',
+      summary: 'Whether this server allows wiping a school back to "just set up" (testing)',
+      tags: ['Platform · Schools'],
+      access: 'platform',
+      permissions: ['platform.tenants.archive'],
+      handler: async () => ({ data: { allowed: tenantsSvc.wipeAllowed } }),
+    }),
+    defineRoute({
+      method: 'post',
+      path: '/platform/tenants/:id/wipe-data',
+      summary:
+        'Testing only (needs ALLOW_SCHOOL_WIPE=true): delete the school\'s data, keeping the school, its ' +
+        'profile, plan, settings and School Admin login. Cannot be undone.',
+      tags: ['Platform · Schools'],
+      access: 'platform',
+      permissions: ['platform.tenants.archive'],
+      params: IdParams,
+      body: z.object({ confirm_code: z.string().min(1).max(64) }),
+      handler: async ({ params, body, req }) => ({
+        data: await tenantsSvc.wipeData(params.id, body.confirm_code, platformActor(req, params.id)),
+      }),
+    }),
+    defineRoute({
       method: 'post',
       path: '/platform/tenants/:id/suspend',
       summary: 'Suspend a school (members lose access; data is kept)',
