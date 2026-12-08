@@ -25,3 +25,5 @@ export * from './calendar.js';
 export * from './teacher-notifications.js';
 export * from './notices.js';
 export * from './parent-requests.js';
+export * from './monitoring.js';
+export * from './email.js';

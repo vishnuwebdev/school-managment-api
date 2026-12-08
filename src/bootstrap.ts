@@ -3,6 +3,8 @@ import type { Deps } from './container.js';
 import { createDatabase } from './db/client.js';
 import { RedisCache, noCache } from './infrastructure/cache.js';
 import { ConsoleMailer, MemoryMailer, type Mailer } from './infrastructure/mail/mailer.js';
+import { SmtpMailer } from './infrastructure/mail/smtp.js';
+import { MailSettingsStore } from './modules/email/settings.js';
 import type { FileStorage } from './infrastructure/storage/storage.js';
 import { createStorage } from './infrastructure/storage/storage.js';
 import { createRedis } from './infrastructure/redis.js';
@@ -20,12 +22,15 @@ export function createDeps(
   // Redis is optional: without REDIS_URL there is no cache and no queue.
   const redis = env.REDIS_URL ? createRedis(env.REDIS_URL) : null;
   redis?.on('error', (err) => log.warn({ err }, 'redis error'));
-  if (!redis) log.info('REDIS_URL not set: running without cache; outbox events are processed in-process');
+  if (!redis)
+    log.info('REDIS_URL not set: running without cache; outbox events are processed in-process');
   const mailer =
     overrides.mailer ??
     (env.MAIL_DRIVER === 'memory'
       ? new MemoryMailer()
-      : new ConsoleMailer(log, env.MAIL_FROM, env.NODE_ENV === 'development'));
+      : env.MAIL_DRIVER === 'smtp'
+        ? new SmtpMailer((owner) => new MailSettingsStore({ db, env }, owner).loadSmtpConfig(), log)
+        : new ConsoleMailer(log, env.MAIL_FROM, env.NODE_ENV === 'development'));
   return {
     env,
     db,

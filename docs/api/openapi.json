@@ -44448,7 +44448,7 @@
     },
     "/fees/reconciliation/lines/{id}/record": {
       "post": {
-        "summary": "Record the payment for a line that has no payment yet, against a ltudent",
+        "summary": "Record the payment for a line that has no payment yet, against a student",
         "description": "Access: **tenant**\n\n**Requires:** `fees.reconcile`, `fees.payments.create`\n\nSchool context. Platform users must send `X-Tenant-Id` and hold `platform.tenants.access`.",
         "tags": [
           "School · Fee bank reconciliation"
@@ -44674,7 +44674,7 @@
     },
     "/fees/arrears": {
       "get": {
-        "summary": "Ltudents with overdue fees, each with the next step on the reminder ladder. Also closes plans that were completed or missed.",
+        "summary": "Students with overdue fees, each with the next step on the reminder ladder. Also closes plans that were completed or missed.",
         "description": "Access: **tenant**\n\n**Requires:** `fees.arrears.manage`\n\nSchool context. Platform users must send `X-Tenant-Id` and hold `platform.tenants.access`.",
         "tags": [
           "School · Fee arrears and payment plans"
@@ -44885,7 +44885,7 @@
     },
     "/fees/arrears/{student_id}/reminders": {
       "get": {
-        "summary": "Every ladder step recorded for a ltudent",
+        "summary": "Every ladder step recorded for a student",
         "description": "Access: **tenant**\n\n**Requires:** `fees.arrears.manage`\n\nSchool context. Platform users must send `X-Tenant-Id` and hold `platform.tenants.access`.",
         "tags": [
           "School · Fee arrears and payment plans"

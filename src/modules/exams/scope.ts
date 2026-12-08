@@ -64,3 +64,25 @@ export async function reachableClassIds(
   }
   return [...out];
 }
+
+/** What a scoped principal reaches: the classes they see, and the rows inside them. null = all. */
+export interface Reach {
+  classes: Set<string>;
+  wholeClasses: Set<string>;
+  sections: Set<string>;
+}
+
+export async function reachOf(db: Executor, c: Caller, permission: string): Promise<Reach | null> {
+  const classes = await reachableClassIds(db, c, permission);
+  if (classes === null) return null;
+  const { sectionIds, classIds } = grants(c.principal, permission);
+  return {
+    classes: new Set(classes),
+    wholeClasses: new Set(classIds),
+    sections: new Set(sectionIds),
+  };
+}
+
+/** Whether a student placed in this class / section is within reach. */
+export const inReach = (r: Reach | null, classId: string, sectionId: string | null) =>
+  !r || r.wholeClasses.has(classId) || (sectionId !== null && r.sections.has(sectionId));

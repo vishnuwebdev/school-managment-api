@@ -3,6 +3,8 @@ import type { Logger } from '../../shared/logger.js';
 import { AppError } from '../../shared/errors.js';
 
 export const notFoundHandler: RequestHandler = (req, res) => {
+  res.locals.monitorCode = 'RESOURCE_NOT_FOUND';
+  res.locals.monitorMessage = `No route for ${req.method} ${req.path}`;
   res.status(404).json({
     error: {
       code: 'RESOURCE_NOT_FOUND',
@@ -17,7 +19,12 @@ export const notFoundHandler: RequestHandler = (req, res) => {
 export function errorHandler(log: Logger): ErrorRequestHandler {
   return (err, req, res, _next) => {
     const requestId = req.ctx?.meta.requestId ?? null;
+    // What went wrong, for the Monitoring page (Super Admin only).
+    res.locals.monitorError = err;
     if (err instanceof AppError) {
+      res.locals.monitorCode = err.code;
+      res.locals.monitorMessage = err.message;
+      if (err.details != null) res.locals.monitorDetails = err.details;
       if (err.status >= 500) log.error({ err, requestId }, err.message);
       res.status(err.status).json({
         error: {
@@ -33,6 +40,8 @@ export function errorHandler(log: Logger): ErrorRequestHandler {
     if (err && typeof err === 'object' && 'type' in err) {
       const type = (err as { type: string }).type;
       if (type === 'entity.parse.failed') {
+        res.locals.monitorCode = 'VALIDATION_ERROR';
+        res.locals.monitorMessage = 'Malformed JSON body';
         res.status(400).json({
           error: {
             code: 'VALIDATION_ERROR',
@@ -44,6 +53,8 @@ export function errorHandler(log: Logger): ErrorRequestHandler {
         return;
       }
       if (type === 'entity.too.large') {
+        res.locals.monitorCode = 'VALIDATION_ERROR';
+        res.locals.monitorMessage = 'Request body is too large';
         res.status(413).json({
           error: {
             code: 'VALIDATION_ERROR',
@@ -59,6 +70,7 @@ export function errorHandler(log: Logger): ErrorRequestHandler {
     // applied. Say so instead of a bare 500 (no data leaks: only the table name).
     const missing = missingTable(err);
     if (missing) {
+      res.locals.monitorCode = 'DATABASE_NOT_MIGRATED';
       log.error({ err, requestId }, `Missing table ${missing}: run npm run db:migrate`);
       res.status(503).json({
         error: {
@@ -70,6 +82,7 @@ export function errorHandler(log: Logger): ErrorRequestHandler {
       });
       return;
     }
+    res.locals.monitorCode = 'INTERNAL_ERROR';
     log.error({ err, requestId }, 'Unhandled error');
     res.status(500).json({
       error: {
@@ -84,7 +97,11 @@ export function errorHandler(log: Logger): ErrorRequestHandler {
 
 /** The table name when [err] (or its cause, as Drizzle wraps driver errors) is MySQL ER_NO_SUCH_TABLE. */
 function missingTable(err: unknown): string | null {
-  for (let e = err, depth = 0; e && typeof e === 'object' && depth < 4; e = (e as { cause?: unknown }).cause, depth++) {
+  for (
+    let e = err, depth = 0;
+    e && typeof e === 'object' && depth < 4;
+    e = (e as { cause?: unknown }).cause, depth++
+  ) {
     const x = e as { code?: unknown; sqlMessage?: unknown; message?: unknown };
     if (x.code === 'ER_NO_SUCH_TABLE') {
       const text = String(x.sqlMessage ?? x.message ?? '');

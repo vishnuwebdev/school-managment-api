@@ -29,9 +29,7 @@ export type HolidayLike = {
  * student; `class` = one class, optionally one section of it.
  */
 export type CalendarSubject =
-  | { kind: 'staff' }
-  | { kind: 'class'; classId: string; sectionId?: string }
-  | { kind: 'students' };
+  { kind: 'staff' } | { kind: 'class'; classId: string; sectionId?: string } | { kind: 'students' };
 
 export type DayOff = {
   date: string;

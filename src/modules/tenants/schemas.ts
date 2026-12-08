@@ -70,17 +70,23 @@ const hexColor = z
   .nullable()
   .optional();
 
+/**
+ * True for any IANA time zone the runtime knows, including aliases. Do not use
+ * Intl.supportedValuesOf('timeZone'): it lists only one name per zone and, in Node,
+ * uses older names (e.g. 'Asia/Calcutta'), so it rejects 'Asia/Kolkata'.
+ */
+export function isValidTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const SettingsBody = z.object({
   version: z.number().int().positive(),
-  timezone: z
-    .string()
-    .min(1)
-    .max(64)
-    .refine(
-      (tz) => Intl.supportedValuesOf('timeZone').includes(tz) || tz === 'UTC',
-      'Unknown time zone',
-    )
-    .optional(),
+  timezone: z.string().min(1).max(64).refine(isValidTimeZone, 'Unknown time zone').optional(),
   locale: z.string().min(2).max(16).optional(),
   currency: z.string().length(3).toUpperCase().optional(),
   date_format: z.enum(['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD', 'DD-MM-YYYY']).optional(),
@@ -158,11 +164,15 @@ export const AppsBody = z
   .object({
     teacher_app: z.boolean().optional(),
     parent_app: z.boolean().optional(),
+    email: z.boolean().optional(),
     reason: z.string().trim().min(3).max(500).optional(),
   })
-  .refine((b) => b.teacher_app !== undefined || b.parent_app !== undefined, {
-    message: 'Send teacher_app and/or parent_app',
-    path: ['teacher_app'],
-  });
+  .refine(
+    (b) => b.teacher_app !== undefined || b.parent_app !== undefined || b.email !== undefined,
+    {
+      message: 'Send teacher_app, parent_app and/or email',
+      path: ['teacher_app'],
+    },
+  );
 
 export const ReasonBody = z.object({ reason: z.string().trim().min(3).max(500) });

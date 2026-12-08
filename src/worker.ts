@@ -1,6 +1,7 @@
 import { Worker } from 'bullmq';
 import { closeDeps, createDeps } from './bootstrap.js';
 import { processEvent, relayOutbox } from './events/processor.js';
+import { emailTick } from './modules/email/mailings.js';
 import { createEventsQueue, QUEUES, type EventJob } from './infrastructure/queue.js';
 import { createRedis } from './infrastructure/redis.js';
 
@@ -14,7 +15,9 @@ const deps = createDeps();
 const redisUrl = deps.env.REDIS_URL;
 if (!redisUrl) {
   // Without Redis the API processes outbox events itself; this worker is not needed.
-  deps.log.info('REDIS_URL not set: the API sends outbox events itself, so the worker is not needed. Exiting.');
+  deps.log.info(
+    'REDIS_URL not set: the API sends outbox events itself, so the worker is not needed. Exiting.',
+  );
   await closeDeps(deps);
   process.exit(0);
 }
@@ -52,11 +55,18 @@ async function relayLoop() {
   }
 }
 void relayLoop();
+
+// Once a minute: re-send waiting emails (daily limit, temporary failures) and start
+// scheduled mailings. Both claim their rows, so a second worker is safe.
+const emailTimer = setInterval(() => {
+  emailTick(deps).catch((err) => deps.log.error({ err }, 'email tick failed'));
+}, 60_000);
 deps.log.info('worker started');
 
 async function shutdown(signal: string) {
   deps.log.info({ signal }, 'worker shutting down');
   running = false;
+  clearInterval(emailTimer);
   await worker.close();
   await queue.close();
   await connection.quit();

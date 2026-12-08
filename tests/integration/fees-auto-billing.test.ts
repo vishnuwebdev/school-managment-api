@@ -43,14 +43,29 @@ beforeAll(async () => {
   const A = await h.provisionSchool();
   api = A.admin.api;
   const y = ok(
-    await api.post('/academic-years', { code: 'Y-AUTO', name: 'Year Auto', start_date: daysAgo(30), end_date: inDays(300) }),
+    await api.post('/academic-years', {
+      code: 'Y-AUTO',
+      name: 'Year Auto',
+      start_date: daysAgo(30),
+      end_date: inDays(300),
+    }),
     201,
   );
   ok(await api.post(`/academic-years/${y.id}/activate`, { complete_current: true }));
   yearId = y.id;
-  classId = ok(await api.post('/academic-classes', { code: 'G9', name: 'Grade 9', sequence: 9 }), 201).id;
+  classId = ok(
+    await api.post('/academic-classes', { code: 'G9', name: 'Grade 9', sequence: 9 }),
+    201,
+  ).id;
   const sec = async (c: string) =>
-    ok(await api.post(`/academic-years/${yearId}/sections`, { class_id: classId, code: c, name: `Section ${c}` }), 201).id as string;
+    ok(
+      await api.post(`/academic-years/${yearId}/sections`, {
+        class_id: classId,
+        code: c,
+        name: `Section ${c}`,
+      }),
+      201,
+    ).id as string;
   secA = await sec('A');
   secB = await sec('B');
   catTuition = ok(await api.post('/fees/categories', { code: 'TUITION', name: 'Tuition' }), 201).id;
@@ -58,7 +73,12 @@ beforeAll(async () => {
 
   // Base plan for the whole class: tuition 3000 every month.
   const base = ok(
-    await api.post('/fees/structures', { code: 'G9-BASE', name: 'Grade 9 fees', academic_year_id: yearId, academic_class_id: classId }),
+    await api.post('/fees/structures', {
+      code: 'G9-BASE',
+      name: 'Grade 9 fees',
+      academic_year_id: yearId,
+      academic_class_id: classId,
+    }),
     201,
   );
   ok(
@@ -105,7 +125,10 @@ describe('automatic billing on enrolment', () => {
   it('bills a newly enrolled student the class plan and the extra for their section', async () => {
     const s = await enrolled(secA);
     const assignments = await assignmentsOf(s.id);
-    expect(assignments.map((a) => a.structure_code ?? a.fee_structure?.code).sort()).toEqual(['EXTRA_LAB_G9_A', 'G9-BASE']);
+    expect(assignments.map((a) => a.structure_code ?? a.fee_structure?.code).sort()).toEqual([
+      'EXTRA_LAB_G9_A',
+      'G9-BASE',
+    ]);
     const demands = await demandsOf(s.id);
     expect(demands.length).toBeGreaterThan(1);
     expect(demands.every((d) => d.status !== 'DRAFT')).toBe(true);
@@ -127,7 +150,12 @@ describe('automatic billing on enrolment', () => {
     const s = await enrolled(secA);
     const [enrolment] = ok<Json[]>(await api.get(`/students/${s.id}/enrollments`));
     const before = (await demandsOf(s.id)).length;
-    ok(await api.post(`/enrollments/${enrolment!.id}/change`, { section_id: secB, reason: 'Timetable' }));
+    ok(
+      await api.post(`/enrollments/${enrolment!.id}/change`, {
+        section_id: secB,
+        reason: 'Timetable',
+      }),
+    );
     const after = await demandsOf(s.id);
     expect(after.length).toBe(before);
     const baseDemands = after.filter((d) => d.description === 'Tuition');
@@ -136,7 +164,12 @@ describe('automatic billing on enrolment', () => {
 
   it('only a published plan is applied: a draft plan bills nobody', async () => {
     const draft = ok(
-      await api.post('/fees/structures', { code: 'G9-DRAFT', name: 'Draft', academic_year_id: yearId, academic_class_id: classId }),
+      await api.post('/fees/structures', {
+        code: 'G9-DRAFT',
+        name: 'Draft',
+        academic_year_id: yearId,
+        academic_class_id: classId,
+      }),
       201,
     );
     ok(
@@ -154,7 +187,10 @@ describe('automatic billing on enrolment', () => {
   });
 
   it('rejects a section from another class or year', async () => {
-    const other = ok(await api.post('/academic-classes', { code: 'G10', name: 'Grade 10', sequence: 10 }), 201);
+    const other = ok(
+      await api.post('/academic-classes', { code: 'G10', name: 'Grade 10', sequence: 10 }),
+      201,
+    );
     const res = await api.post('/fees/structures', {
       code: 'BAD-SEC',
       name: 'Bad',
@@ -163,15 +199,27 @@ describe('automatic billing on enrolment', () => {
       academic_section_id: secA,
     });
     expect(res.status).toBe(404);
-    const noClass = await api.post('/fees/structures', { code: 'NO-CLS', name: 'Bad', academic_year_id: yearId, academic_section_id: secA });
+    const noClass = await api.post('/fees/structures', {
+      code: 'NO-CLS',
+      name: 'Bad',
+      academic_year_id: yearId,
+      academic_section_id: secA,
+    });
     expect(noClass.status).toBe(422);
   });
 
   it('assigning the extra plan by hand skips students who already have it', async () => {
     const s = await enrolled(secA);
-    const res = await api.post('/fees/assignments/bulk', { fee_structure_id: extraId, section_id: secA });
+    const res = await api.post('/fees/assignments/bulk', {
+      fee_structure_id: extraId,
+      section_id: secA,
+    });
     expect(res.status).toBe(200);
-    expect((await assignmentsOf(s.id)).filter((a) => (a.structure_code ?? a.fee_structure?.code) === 'EXTRA_LAB_G9_A')).toHaveLength(1);
+    expect(
+      (await assignmentsOf(s.id)).filter(
+        (a) => (a.structure_code ?? a.fee_structure?.code) === 'EXTRA_LAB_G9_A',
+      ),
+    ).toHaveLength(1);
     void baseId;
   });
 });

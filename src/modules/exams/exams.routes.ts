@@ -236,7 +236,12 @@ export function examRoutes(svc: ExamService, tt: ExamTimetableService, cards: Re
       params: IdParams,
       query: PaperListQuery,
       handler: async ({ params, query, req }) => ({
-        data: await svc.listPapers(ctx(req).tenantId, params.id, query.class_id),
+        data: await svc.listPapers(
+          ctx(req).tenantId,
+          params.id,
+          query.class_id,
+          await svc.reach(caller(req), 'exams.read'),
+        ),
       }),
     }),
     defineRoute({
@@ -291,7 +296,11 @@ export function examRoutes(svc: ExamService, tt: ExamTimetableService, cards: Re
       permissions: ['exams.read'],
       params: PaperParams,
       handler: async ({ params, req }) => ({
-        data: await svc.getMarks(ctx(req).tenantId, params.paper_id),
+        data: await svc.getMarks(
+          ctx(req).tenantId,
+          params.paper_id,
+          await svc.reach(caller(req), 'exams.read'),
+        ),
       }),
     }),
     defineRoute({
@@ -305,8 +314,13 @@ export function examRoutes(svc: ExamService, tt: ExamTimetableService, cards: Re
       body: SaveMarksBody,
       handler: async ({ params, body, req }) => {
         const c = ctx(req);
-        await tt.assertCanEnterMarks(c.tenantId, req.ctx.principal!, params.paper_id);
-        return { data: await svc.saveMarks(c.tenantId, params.paper_id, body, c.actor) };
+        const narrow = await tt.assertCanEnterMarks(
+          c.tenantId,
+          req.ctx.principal!,
+          params.paper_id,
+        );
+        const reach = narrow ? await svc.reach(caller(req), 'exams.marks.enter') : null;
+        return { data: await svc.saveMarks(c.tenantId, params.paper_id, body, c.actor, reach) };
       },
     }),
     defineRoute({
@@ -342,7 +356,12 @@ export function examRoutes(svc: ExamService, tt: ExamTimetableService, cards: Re
       params: IdParams,
       query: ResultsQuery,
       handler: async ({ params, query, req }) => ({
-        data: await svc.results(ctx(req).tenantId, params.id, query.class_id),
+        data: await svc.results(
+          ctx(req).tenantId,
+          params.id,
+          query.class_id,
+          await svc.reach(caller(req), 'exams.read'),
+        ),
       }),
     }),
     defineRoute({
@@ -418,7 +437,7 @@ export function examRoutes(svc: ExamService, tt: ExamTimetableService, cards: Re
       permissions: ['exams.read'],
       params: StudentParams,
       handler: async ({ params, req }) => ({
-        data: await svc.forStudent(ctx(req).tenantId, params.id),
+        data: await svc.forStudent(ctx(req).tenantId, params.id, req.ctx.principal!),
       }),
     }),
   ];

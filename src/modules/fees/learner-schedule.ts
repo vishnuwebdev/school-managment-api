@@ -11,9 +11,9 @@
  *
  * All helpers here run inside the caller's transaction.
  */
-import { and, asc, eq, inArray, like, sql } from "drizzle-orm";
-import { uuidv7 } from "uuidv7";
-import type { Executor } from "../../db/client.js";
+import { and, asc, eq, inArray, like, sql } from 'drizzle-orm';
+import { uuidv7 } from 'uuidv7';
+import type { Executor } from '../../db/client.js';
 import {
   feeCategories,
   feeComponents,
@@ -21,10 +21,10 @@ import {
   feeStructures,
   studentFeeAssignments,
   type PaymentPlan,
-} from "../../db/schema/index.js";
-import { recordChange } from "../../platform/record.js";
-import { applyBp, fromMinor, percentToBp, toMinor } from "./money.js";
-import { planPeriods, splitEven, type PlanPeriod } from "./schedule.js";
+} from '../../db/schema/index.js';
+import { recordChange } from '../../platform/record.js';
+import { applyBp, fromMinor, percentToBp, toMinor } from './money.js';
+import { planPeriods, splitEven, type PlanPeriod } from './schedule.js';
 import {
   lockDemands,
   moneyOf,
@@ -37,21 +37,18 @@ import {
   type DemandRow,
   type SettingsRow,
   type StructureRow,
-} from "./support.js";
+} from './support.js';
 
-export const GRADE_PREFIX = "GF_";
+export const GRADE_PREFIX = 'GF_';
 /** LIKE pattern for grade-fee structure codes (the _ escaped). */
-export const GRADE_LIKE = "GF\\_%";
-export const CHARGES_CODE = "CHARGES";
+export const GRADE_LIKE = 'GF\\_%';
+export const CHARGES_CODE = 'CHARGES';
 
 export const isGradeCode = (code: string) => code.startsWith(GRADE_PREFIX);
 
 /** Structure code of a grade fee: GF_ + the class code (upper-case, A–Z 0–9 _ only, max 32). */
 export const gradeCode = (classCode: string) =>
-  (GRADE_PREFIX + classCode.toUpperCase().replace(/[^A-Z0-9_]/g, "_")).slice(
-    0,
-    32,
-  );
+  (GRADE_PREFIX + classCode.toUpperCase().replace(/[^A-Z0-9_]/g, '_')).slice(0, 32);
 
 export interface Ctx {
   tenantId: string;
@@ -75,11 +72,8 @@ const rulesOf = (s: SettingsRow) => ({
 });
 
 /** The instalment slots of a plan for the year. */
-export const periodsOf = (
-  plan: PaymentPlan,
-  s: SettingsRow,
-  year: Year,
-): PlanPeriod[] => planPeriods(plan, rulesOf(s), year);
+export const periodsOf = (plan: PaymentPlan, s: SettingsRow, year: Year): PlanPeriod[] =>
+  planPeriods(plan, rulesOf(s), year);
 
 /** Instalments that would be created for `remaining` on `plan`, from `from` on (no writes). */
 export function splitPlan(
@@ -92,15 +86,14 @@ export function splitPlan(
 ): { period: PlanPeriod; amount: bigint; discount: bigint }[] {
   if (remaining <= 0n) return [];
   let periods = periodsOf(plan, s, year).filter((p) => p.dueDate >= from);
-  if (!periods.length)
-    periods = [{ code: "B", label: "Balance", dueDate: from }];
+  if (!periods.length) periods = [{ code: 'B', label: 'Balance', dueDate: from }];
   const amounts = splitEven(remaining, periods.length);
   const bp = percentToBp(s.annualDiscountPercent);
   return periods.map((period, i) => ({
     period,
     amount: amounts[i]!,
     discount:
-      plan === "ANNUAL" && period.code === "A" && period.dueDate >= today
+      plan === 'ANNUAL' && period.code === 'A' && period.dueDate >= today
         ? applyBp(amounts[i]!, bp)
         : 0n,
   }));
@@ -110,30 +103,24 @@ export function splitPlan(
  * Where a learner's first schedule starts: the year start. A learner billed mid-year therefore owes
  * the instalments already due (the school can re-split them by changing the plan).
  */
-export const scheduleStart = (year: Year, _enrolmentStart?: string | null) =>
-  year.startDate;
+export const scheduleStart = (year: Year, _enrolmentStart?: string | null) => year.startDate;
 
 /** Finds or creates an active category by code (used for TUITION and OTHER). */
 export async function ensureCategory(
   tx: Executor,
-  ctx: Pick<Ctx, "tenantId" | "actor">,
+  ctx: Pick<Ctx, 'tenantId' | 'actor'>,
   code: string,
   name: string,
 ): Promise<string> {
   const [have] = await tx
     .select()
     .from(feeCategories)
-    .where(
-      and(
-        eq(feeCategories.tenantId, ctx.tenantId),
-        eq(feeCategories.code, code),
-      ),
-    );
+    .where(and(eq(feeCategories.tenantId, ctx.tenantId), eq(feeCategories.code, code)));
   if (have) {
-    if (have.status !== "ACTIVE")
+    if (have.status !== 'ACTIVE')
       await tx
         .update(feeCategories)
-        .set({ status: "ACTIVE", version: have.version + 1 })
+        .set({ status: 'ACTIVE', version: have.version + 1 })
         .where(eq(feeCategories.id, have.id));
     return have.id;
   }
@@ -151,7 +138,7 @@ export async function ensureCategory(
 /** Inserts a PUBLISHED one-component structure (grade fee or the year's charges holder). */
 export async function insertPublishedStructure(
   tx: Executor,
-  ctx: Pick<Ctx, "tenantId" | "actor" | "now" | "settings">,
+  ctx: Pick<Ctx, 'tenantId' | 'actor' | 'now' | 'settings'>,
   o: {
     code: string;
     name: string;
@@ -161,25 +148,20 @@ export async function insertPublishedStructure(
     categoryId: string;
     componentName: string;
     amount: string;
-    frequency: "ANNUAL" | "ONE_TIME";
+    frequency: 'ANNUAL' | 'ONE_TIME';
     supersedes?: StructureRow;
   },
 ): Promise<{ structure: StructureRow; component: ComponentRow }> {
   const [mx] = await tx
     .select({ v: sql<number>`coalesce(max(${feeStructures.versionNo}), 0)` })
     .from(feeStructures)
-    .where(
-      and(
-        eq(feeStructures.tenantId, ctx.tenantId),
-        eq(feeStructures.code, o.code),
-      ),
-    );
+    .where(and(eq(feeStructures.tenantId, ctx.tenantId), eq(feeStructures.code, o.code)));
   const id = uuidv7();
   if (o.supersedes)
     await tx
       .update(feeStructures)
       .set({
-        status: "ARCHIVED",
+        status: 'ARCHIVED',
         archivedAt: ctx.now,
         archivedBy: ctx.actor.userId,
         version: o.supersedes.version + 1,
@@ -194,7 +176,7 @@ export async function insertPublishedStructure(
     academicYearId: o.yearId,
     academicClassId: o.classId,
     currency: ctx.settings.currency,
-    status: "PUBLISHED",
+    status: 'PUBLISHED',
     copiedFromId: o.supersedes?.id ?? null,
     publishedAt: ctx.now,
     publishedBy: ctx.actor.userId,
@@ -214,13 +196,10 @@ export async function insertPublishedStructure(
     name: o.componentName,
     amount: o.amount,
     frequency: o.frequency,
-    dueRule: { type: "FIXED_DATE", date: o.yearStart },
+    dueRule: { type: 'FIXED_DATE', date: o.yearStart },
     createdBy: ctx.actor.userId,
   });
-  const [structure] = await tx
-    .select()
-    .from(feeStructures)
-    .where(eq(feeStructures.id, id));
+  const [structure] = await tx.select().from(feeStructures).where(eq(feeStructures.id, id));
   const [component] = await tx
     .select()
     .from(feeComponents)
@@ -229,20 +208,11 @@ export async function insertPublishedStructure(
 }
 
 /** The (only) component of a one-component structure. */
-export async function componentOf(
-  tx: Executor,
-  tenantId: string,
-  structureId: string,
-) {
+export async function componentOf(tx: Executor, tenantId: string, structureId: string) {
   const [c] = await tx
     .select()
     .from(feeComponents)
-    .where(
-      and(
-        eq(feeComponents.tenantId, tenantId),
-        eq(feeComponents.feeStructureId, structureId),
-      ),
-    )
+    .where(and(eq(feeComponents.tenantId, tenantId), eq(feeComponents.feeStructureId, structureId)))
     .orderBy(asc(feeComponents.displayOrder))
     .limit(1);
   return c ?? null;
@@ -251,7 +221,7 @@ export async function componentOf(
 /** Creates a learner's active assignment to a structure (no demands). */
 export async function insertAssignment(
   tx: Executor,
-  ctx: Pick<Ctx, "tenantId" | "actor" | "now">,
+  ctx: Pick<Ctx, 'tenantId' | 'actor' | 'now'>,
   s: StructureRow,
   enrollment: { id: string; studentId: string },
   plan: PaymentPlan | null,
@@ -269,10 +239,7 @@ export async function insertAssignment(
     assignedAt: ctx.now,
     assignedBy: ctx.actor.userId,
   });
-  const [a] = await tx
-    .select()
-    .from(studentFeeAssignments)
-    .where(eq(studentFeeAssignments.id, id));
+  const [a] = await tx.select().from(studentFeeAssignments).where(eq(studentFeeAssignments.id, id));
   return a!;
 }
 
@@ -308,14 +275,9 @@ export async function gradeDemandsOf(
 /** Has money (or a concession) touched this demand? Untouched open ones can be re-split freely. */
 const untouched = (d: DemandRow) => {
   const m = moneyOf(d);
-  return (
-    m.paid === 0n &&
-    m.writtenOff === 0n &&
-    m.concession === 0n &&
-    m.waiver === 0n
-  );
+  return m.paid === 0n && m.writtenOff === 0n && m.concession === 0n && m.waiver === 0n;
 };
-const OPEN = new Set(["DRAFT", "ISSUED", "PARTIALLY_PAID", "OVERDUE"]);
+const OPEN = new Set(['DRAFT', 'ISSUED', 'PARTIALLY_PAID', 'OVERDUE']);
 
 /**
  * (Re)builds a learner's grade-fee instalments on `a`. Open instalments nothing was paid on are
@@ -341,7 +303,7 @@ export async function rebuildGradeSchedule(
   const locked = await lockDemands(
     tx,
     ctx.tenantId,
-    all.filter((d) => d.status !== "CANCELLED").map((d) => d.id),
+    all.filter((d) => d.status !== 'CANCELLED').map((d) => d.id),
   );
   let keptOriginal = 0n;
   let cancelled = 0;
@@ -355,7 +317,7 @@ export async function rebuildGradeSchedule(
         {
           today: ctx.today,
           now: ctx.now,
-          status: "CANCELLED",
+          status: 'CANCELLED',
           extra: {
             cancelledAt: ctx.now,
             cancelledBy: ctx.actor.userId,
@@ -370,37 +332,28 @@ export async function rebuildGradeSchedule(
   await tx
     .update(studentFeeAssignments)
     .set({
-      status: "CANCELLED",
+      status: 'CANCELLED',
       cancelledAt: ctx.now,
       cancelledBy: ctx.actor.userId,
-      cancelReason: "Moved to another class",
+      cancelReason: 'Moved to another class',
     })
     .where(
       and(
         eq(studentFeeAssignments.tenantId, ctx.tenantId),
         eq(studentFeeAssignments.studentId, a.studentId),
         eq(studentFeeAssignments.academicYearId, o.year.id),
-        eq(studentFeeAssignments.status, "ACTIVE"),
+        eq(studentFeeAssignments.status, 'ACTIVE'),
         like(studentFeeAssignments.structureCode, GRADE_LIKE),
         sql`${studentFeeAssignments.id} <> ${a.id}`,
       ),
     );
 
   const remaining = toMinor(component.amount) - keptOriginal;
-  const parts = splitPlan(
-    o.plan,
-    ctx.settings,
-    o.year,
-    remaining,
-    o.from,
-    ctx.today,
-  );
+  const parts = splitPlan(o.plan, ctx.settings, o.year, remaining, o.from, ctx.today);
   const created: DemandRow[] = [];
   if (parts.length) {
     const used = new Set(
-      all
-        .filter((d) => d.feeComponentId === component.id)
-        .map((d) => d.periodKey),
+      all.filter((d) => d.feeComponentId === component.id).map((d) => d.periodKey),
     );
     const rows = [];
     for (const { period, amount, discount } of parts) {
@@ -419,7 +372,7 @@ export async function rebuildGradeSchedule(
       rows.push({
         id: uuidv7(),
         tenantId: ctx.tenantId,
-        demandNumber: await nextNumber(tx, ctx.tenantId, "FEE", ctx.now),
+        demandNumber: await nextNumber(tx, ctx.tenantId, 'FEE', ctx.now),
         studentId: a.studentId,
         enrollmentId: a.enrollmentId,
         academicYearId: a.academicYearId,
@@ -434,11 +387,7 @@ export async function rebuildGradeSchedule(
         discountAmount: fromMinor(discount),
         finalAmount: fromMinor(amount - discount),
         dueDate: period.dueDate,
-        status: statusAfter(
-          { status: "ISSUED", dueDate: period.dueDate },
-          money,
-          ctx.today,
-        ),
+        status: statusAfter({ status: 'ISSUED', dueDate: period.dueDate }, money, ctx.today),
         issuedAt: ctx.now,
         issuedBy: ctx.actor.userId,
         createdBy: ctx.actor.userId,
@@ -462,10 +411,10 @@ export async function rebuildGradeSchedule(
     );
   }
   await recordChange(tx, ctx.actor, ctx.tenantId, {
-    action: "FEE_SCHEDULE_BUILT",
-    entityType: "student_fee_assignment",
+    action: 'FEE_SCHEDULE_BUILT',
+    entityType: 'student_fee_assignment',
     entityId: a.id,
-    event: "fee_demand.generated",
+    event: 'fee_demand.generated',
     after: {
       plan: o.plan,
       annual_fee: component.amount,
@@ -490,7 +439,7 @@ export async function rebuildGradeSchedule(
  */
 export async function lapseEarlyPaymentDiscounts(
   tx: Executor,
-  ctx: Pick<Ctx, "tenantId" | "actor" | "now" | "today">,
+  ctx: Pick<Ctx, 'tenantId' | 'actor' | 'now' | 'today'>,
   studentId?: string,
 ): Promise<number> {
   const due = await tx
@@ -508,8 +457,8 @@ export async function lapseEarlyPaymentDiscounts(
         eq(feeDemands.tenantId, ctx.tenantId),
         studentId ? eq(feeDemands.studentId, studentId) : undefined,
         like(studentFeeAssignments.structureCode, GRADE_LIKE),
-        like(feeDemands.periodKey, "A%"),
-        inArray(feeDemands.status, ["ISSUED", "PARTIALLY_PAID", "OVERDUE"]),
+        like(feeDemands.periodKey, 'A%'),
+        inArray(feeDemands.status, ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE']),
         sql`${feeDemands.discountAmount} > 0`,
         sql`${feeDemands.dueDate} < ${ctx.today}`,
         sql`(${feeDemands.finalAmount} - ${feeDemands.paidAmount} - ${feeDemands.writtenOffAmount}) > 0`,
@@ -526,21 +475,15 @@ export async function lapseEarlyPaymentDiscounts(
   for (const id of [...locked.keys()].sort()) {
     const d = locked.get(id)!;
     const m = moneyOf(d);
-    if (m.discount === 0n || d.dueDate >= ctx.today || !OPEN.has(d.status))
-      continue;
-    await writeDemand(
-      tx,
-      d,
-      { discount: 0n },
-      { today: ctx.today, now: ctx.now },
-    );
+    if (m.discount === 0n || d.dueDate >= ctx.today || !OPEN.has(d.status)) continue;
+    await writeDemand(tx, d, { discount: 0n }, { today: ctx.today, now: ctx.now });
     await recordChange(tx, ctx.actor, ctx.tenantId, {
-      action: "FEE_EARLY_DISCOUNT_LAPSED",
-      entityType: "fee_demand",
+      action: 'FEE_EARLY_DISCOUNT_LAPSED',
+      entityType: 'fee_demand',
       entityId: d.id,
       before: { discount_amount: d.discountAmount },
-      after: { discount_amount: "0.00" },
-      reason: "Not paid in full by the annual due date",
+      after: { discount_amount: '0.00' },
+      reason: 'Not paid in full by the annual due date',
     });
     n++;
   }
@@ -557,13 +500,7 @@ export async function applyGradeFeeOnEnrolment(
 ): Promise<boolean> {
   const component = await componentOf(tx, ctx.tenantId, structure.id);
   if (!component) return false;
-  const a = await insertAssignment(
-    tx,
-    ctx,
-    structure,
-    enrollment,
-    ctx.settings.defaultPaymentPlan,
-  );
+  const a = await insertAssignment(tx, ctx, structure, enrollment, ctx.settings.defaultPaymentPlan);
   await rebuildGradeSchedule(tx, ctx, {
     assignment: a,
     structure,
@@ -571,7 +508,7 @@ export async function applyGradeFeeOnEnrolment(
     plan: a.paymentPlan!,
     year,
     from: scheduleStart(year, enrollment.startDate),
-    reason: "Enrolled",
+    reason: 'Enrolled',
   });
   return true;
 }

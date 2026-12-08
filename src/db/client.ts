@@ -16,6 +16,11 @@ export function createDatabase(url: string, opts: { connectionLimit?: number } =
     dateStrings: false,
     supportBigNumbers: true,
   });
+  // The driver reads/writes DATETIME as UTC ('Z'), so the server must stamp defaults such as
+  // CURRENT_TIMESTAMP in UTC too; a MySQL on an India machine would otherwise store them 5h30 ahead.
+  pool.pool.on('connection', (conn) => {
+    conn.query("SET time_zone = '+00:00'");
+  });
   const db = drizzle(pool, { schema, mode: 'default' });
   return { db, pool };
 }

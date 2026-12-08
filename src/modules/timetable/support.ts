@@ -33,7 +33,8 @@ export const DAY_NAMES = [
   'Saturday',
   'Sunday',
 ] as const;
-export const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5];
+/** Monday to Saturday, the same default as the school profile's working days. */
+export const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5, 6];
 
 /** MySQL TIME 'HH:MM:SS' → 'HH:MM'. */
 export const hhmm = (t: string) => t.slice(0, 5);
@@ -95,7 +96,7 @@ export const settingsPresent = (s: SettingsRow) => ({
 export async function readSettings(
   ex: Executor,
   tenantId: string,
-  lock: 'share' | 'update' | false = false,
+  lock: 'update' | false = false,
 ): Promise<SettingsRow> {
   const q = ex.select().from(timetableSettings).where(eq(timetableSettings.tenantId, tenantId));
   const [row] = await (lock ? q.for(lock) : q);
@@ -186,7 +187,7 @@ export async function loadSection(
   sectionId: string,
   principal: Principal,
   permission: string,
-  lock?: 'share',
+  lock?: 'update',
 ) {
   const q = ex
     .select({
@@ -219,7 +220,7 @@ export async function loadClassOwner(
   academicYearId: string,
   principal: Principal,
   permission: string,
-  lock?: 'share',
+  lock?: 'update',
 ) {
   const q = ex
     .select({
@@ -253,7 +254,7 @@ export async function resolveOwner(
   input: { section_id?: string; class_id?: string; academic_year_id?: string },
   principal: Principal,
   permission: string,
-  lock?: 'share',
+  lock?: 'update',
 ): Promise<Owner> {
   if (input.section_id) {
     const s = await loadSection(ex, tenantId, input.section_id, principal, permission, lock);

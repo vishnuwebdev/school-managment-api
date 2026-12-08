@@ -34,7 +34,8 @@ export function schoolPaymentRoutes(svc: SchoolPaymentsService) {
     defineRoute({
       method: 'get',
       path: '/platform/school-payments/overview',
-      summary: 'All schools for one session: billed, received, pending, overdue, and who pays on time',
+      summary:
+        'All schools for one session: billed, received, pending, overdue, and who pays on time',
       tags: T_PLATFORM,
       access: 'platform',
       permissions: READ,

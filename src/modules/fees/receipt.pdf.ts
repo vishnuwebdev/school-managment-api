@@ -84,7 +84,7 @@ export async function renderReceipt(o: ReceiptPdfInput): Promise<Buffer> {
   row('Date issued', o.issued_on);
   row('Date received', o.received_on);
   row('Received from', o.received_from);
-  row('For ltudent', `${o.student_name} (${o.student_number})`);
+  row('For student', `${o.student_name} (${o.student_number})`);
   row('Method', paymentMethodLabel(o.method));
   if (o.reference) row('Reference', o.reference);
 
