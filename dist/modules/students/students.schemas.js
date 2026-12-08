@@ -42,10 +42,6 @@ export const GuardianFields = {
     preferred_language: OptText(16),
 };
 export const GuardianBody = z.object(GuardianFields);
-/** Create a parent without linking a child yet. Same-phone / same-email matches need `confirm_duplicate`. */
-export const CreateGuardianBody = GuardianBody.extend({
-    confirm_duplicate: z.boolean().optional(),
-});
 const LinkFields = {
     relationship_type: z.enum(GUARDIAN_RELATION),
     relationship_label: OptText(64),
@@ -54,6 +50,15 @@ const LinkFields = {
     can_pick_up: z.boolean().optional(),
     portal_access_allowed: z.boolean().optional(),
 };
+/**
+ * Add a parent for an existing student (a guardian is never stored without a child).
+ * Same-phone / same-email matches need `confirm_duplicate`.
+ */
+export const CreateGuardianBody = GuardianBody.extend({
+    student_id: z.uuid(),
+    ...LinkFields,
+    confirm_duplicate: z.boolean().optional(),
+});
 /** Link an existing guardian (guardian_id) or create one inline (guardian). */
 export const LinkGuardianBody = z
     .object({

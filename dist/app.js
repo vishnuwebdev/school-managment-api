@@ -1,109 +1,118 @@
-import cors from "cors";
-import express, { Router } from "express";
-import helmet from "helmet";
-import { pinoHttp } from "pino-http";
-import { healthRouter } from "./http/health.js";
-import { errorHandler, notFoundHandler, } from "./http/middleware/error-handler.js";
-import { requestId } from "./http/middleware/request-id.js";
-import { buildOpenApiDocument } from "./http/openapi.js";
-import { createPipeline } from "./http/pipeline.js";
-import { mountRoutes } from "./http/route.js";
-import { platformUsageRoutes } from "./modules/usage/usage.routes.js";
-import { UsageService } from "./modules/usage/usage.service.js";
-import { MonitoringRecorder } from "./modules/monitoring/recorder.js";
-import { MonitoringService } from "./modules/monitoring/monitoring.service.js";
-import { RequestLogService } from "./modules/monitoring/logs.service.js";
-import { InsightsService } from "./modules/monitoring/insights.service.js";
-import { platformMonitoringRoutes, telemetryRoutes, } from "./modules/monitoring/monitoring.routes.js";
-import { academicRoutes } from "./modules/academic/academic.routes.js";
-import { roleRoutes } from "./modules/access/roles.routes.js";
-import { attendanceRoutes } from "./modules/attendance/attendance.routes.js";
-import { feeRoutes } from "./modules/fees/fees.routes.js";
-import { learnerFeeRoutes } from "./modules/fees/learner-fees.routes.js";
-import { examRoutes } from "./modules/exams/exams.routes.js";
-import { timetableRoutes } from "./modules/timetable/timetable.routes.js";
-import { studentRoutes } from "./modules/students/students.routes.js";
-import { teacherRoutes } from "./modules/teachers/teachers.routes.js";
-import { auditRoutes } from "./modules/audit/audit.routes.js";
-import { billingRoutes } from "./modules/billing/billing.routes.js";
-import { schoolPaymentRoutes } from "./modules/school-payments/school-payments.routes.js";
-import { planRoutes } from "./modules/plans/plans.routes.js";
-import { catalogRoutes } from "./modules/catalog/catalog.routes.js";
-import { authRoutes } from "./modules/identity/auth.routes.js";
-import { memberRoutes, platformUserRoutes, } from "./modules/members/members.routes.js";
-import { currentTenantRoutes, platformTenantRoutes, publicTenantRoutes, } from "./modules/tenants/tenants.routes.js";
-import { DOCUMENT_TYPES } from "./modules/files/file-validation.js";
-import { calendarRoutes } from "./modules/calendar/calendar.routes.js";
-import { teacherAttendanceRoutes } from "./modules/teachers/teacher-attendance.routes.js";
-import { studentConfigRoutes } from "./modules/students/config.routes.js";
-import { staffReportRoutes } from "./modules/teachers/staff-reports.routes.js";
-import { staffImportRoutes } from "./modules/teachers/import.routes.js";
-import { IMPORT_CONTENT_TYPES } from "./modules/teachers/import.service.js";
-import { staffDocumentRoutes } from "./modules/teachers/documents.routes.js";
-import { studentDocumentRoutes } from "./modules/students/documents.routes.js";
-import { STUDENT_IMPORT_XLSX } from "./modules/students/import.service.js";
-import { classOverviewRoutes } from "./modules/academic/overview.routes.js";
-import { studentCertificateRoutes } from "./modules/students/certificates.routes.js";
-import { studentReportRoutes } from "./modules/students/reports.routes.js";
-import { studentImportRoutes } from "./modules/students/import.routes.js";
-import { studentExitRoutes } from "./modules/students/exits.routes.js";
-import { schoolSetupRoutes } from "./modules/tenants/school-setup.routes.js";
-import { ALLOWED_IMAGE_TYPES } from "./modules/tenants/school-setup.service.js";
-import { teacherAppRoutes } from "./modules/teacher-app/teacher-app.routes.js";
-import { teacherExamRoutes } from "./modules/teacher-app/teacher-exams.routes.js";
-import { teacherAppNotificationRoutes, teacherNotificationRoutes, } from "./modules/teacher-notifications/teacher-notifications.routes.js";
-import { examRemarkRoutes, teacherRemarkRoutes } from "./modules/exams/remarks.routes.js";
-import { noticeRoutes, teacherNoticeRoutes } from "./modules/notices/notices.routes.js";
-import { guardianAccessRoutes } from "./modules/parent-app/guardian-access.routes.js";
-import { parentAppRoutes } from "./modules/parent-app/parent-app.routes.js";
-import { parentRequestRoutes } from "./modules/parent-app/parent-requests.routes.js";
-import { rollNumberRoutes } from "./modules/students/roll-numbers.js";
-import { dashboardRoutes } from "./modules/dashboard/dashboard.routes.js";
-import { isSimpleMode, SIMPLE_MODE_HIDDEN_PATHS } from "./catalog/product-mode.js";
+import cors from 'cors';
+import express, { Router } from 'express';
+import helmet from 'helmet';
+import { pinoHttp } from 'pino-http';
+import { healthRouter } from './http/health.js';
+import { errorHandler, notFoundHandler } from './http/middleware/error-handler.js';
+import { requestId } from './http/middleware/request-id.js';
+import { buildOpenApiDocument } from './http/openapi.js';
+import { createPipeline } from './http/pipeline.js';
+import { mountRoutes } from './http/route.js';
+import { platformUsageRoutes } from './modules/usage/usage.routes.js';
+import { UsageService } from './modules/usage/usage.service.js';
+import { MonitoringRecorder } from './modules/monitoring/recorder.js';
+import { MonitoringService } from './modules/monitoring/monitoring.service.js';
+import { RequestLogService } from './modules/monitoring/logs.service.js';
+import { InsightsService } from './modules/monitoring/insights.service.js';
+import { platformMonitoringRoutes, telemetryRoutes, } from './modules/monitoring/monitoring.routes.js';
+import { academicRoutes } from './modules/academic/academic.routes.js';
+import { roleRoutes } from './modules/access/roles.routes.js';
+import { attendanceRoutes } from './modules/attendance/attendance.routes.js';
+import { feeRoutes } from './modules/fees/fees.routes.js';
+import { learnerFeeRoutes } from './modules/fees/learner-fees.routes.js';
+import { examRoutes } from './modules/exams/exams.routes.js';
+import { timetableRoutes } from './modules/timetable/timetable.routes.js';
+import { studentRoutes } from './modules/students/students.routes.js';
+import { teacherRoutes } from './modules/teachers/teachers.routes.js';
+import { auditRoutes } from './modules/audit/audit.routes.js';
+import { billingRoutes } from './modules/billing/billing.routes.js';
+import { schoolPaymentRoutes } from './modules/school-payments/school-payments.routes.js';
+import { emailRoutes } from './modules/email/email.routes.js';
+import { emailManageRoutes } from './modules/email/manage.routes.js';
+import { publicEmailRoutes } from './modules/email/public.js';
+import { emailServerRoutes } from './modules/email/servers.routes.js';
+import { planRoutes } from './modules/plans/plans.routes.js';
+import { catalogRoutes } from './modules/catalog/catalog.routes.js';
+import { authRoutes } from './modules/identity/auth.routes.js';
+import { memberRoutes, platformUserRoutes } from './modules/members/members.routes.js';
+import { currentTenantRoutes, platformTenantRoutes, publicTenantRoutes, } from './modules/tenants/tenants.routes.js';
+import { DOCUMENT_TYPES } from './modules/files/file-validation.js';
+import { calendarRoutes } from './modules/calendar/calendar.routes.js';
+import { teacherAttendanceRoutes } from './modules/teachers/teacher-attendance.routes.js';
+import { studentConfigRoutes } from './modules/students/config.routes.js';
+import { staffReportRoutes } from './modules/teachers/staff-reports.routes.js';
+import { staffImportRoutes } from './modules/teachers/import.routes.js';
+import { IMPORT_CONTENT_TYPES } from './modules/teachers/import.service.js';
+import { staffDocumentRoutes } from './modules/teachers/documents.routes.js';
+import { studentDocumentRoutes } from './modules/students/documents.routes.js';
+import { STUDENT_IMPORT_XLSX } from './modules/students/import.service.js';
+import { classOverviewRoutes } from './modules/academic/overview.routes.js';
+import { studentCertificateRoutes } from './modules/students/certificates.routes.js';
+import { studentReportRoutes } from './modules/students/reports.routes.js';
+import { studentImportRoutes } from './modules/students/import.routes.js';
+import { studentExitRoutes } from './modules/students/exits.routes.js';
+import { schoolSetupRoutes } from './modules/tenants/school-setup.routes.js';
+import { ALLOWED_IMAGE_TYPES } from './modules/tenants/school-setup.service.js';
+import { teacherAppRoutes } from './modules/teacher-app/teacher-app.routes.js';
+import { teacherExamRoutes } from './modules/teacher-app/teacher-exams.routes.js';
+import { teacherAppNotificationRoutes, teacherNotificationRoutes, } from './modules/teacher-notifications/teacher-notifications.routes.js';
+import { examRemarkRoutes, teacherRemarkRoutes } from './modules/exams/remarks.routes.js';
+import { noticeRoutes, teacherNoticeRoutes } from './modules/notices/notices.routes.js';
+import { guardianAccessRoutes } from './modules/parent-app/guardian-access.routes.js';
+import { parentAppRoutes } from './modules/parent-app/parent-app.routes.js';
+import { parentRequestRoutes } from './modules/parent-app/parent-requests.routes.js';
+import { rollNumberRoutes } from './modules/students/roll-numbers.js';
+import { dashboardRoutes } from './modules/dashboard/dashboard.routes.js';
+import { isSimpleMode, SIMPLE_MODE_HIDDEN_PATHS } from './catalog/product-mode.js';
 export function createApp(deps, svc, opts = {}) {
     const app = express();
-    app.disable("x-powered-by");
+    app.disable('x-powered-by');
     if (deps.env.TRUST_PROXY)
-        app.set("trust proxy", 1);
+        app.set('trust proxy', 1);
     app.use(helmet());
-    const origins = deps.env.CORS_ORIGINS.split(",")
+    const origins = deps.env.CORS_ORIGINS.split(',')
         .map((s) => s.trim())
         .filter(Boolean);
     app.use(cors({
         origin: origins.length ? origins : false,
         credentials: false,
-        exposedHeaders: ["X-Request-Id"],
+        exposedHeaders: ['X-Request-Id'],
     }));
     app.use(requestId);
     // Monitoring: counts every API call per school / app / section, and captures failures.
     const recorder = new MonitoringRecorder(deps);
-    const monitoringOn = opts.monitoring ?? deps.env.NODE_ENV !== "test";
+    const monitoringOn = opts.monitoring ?? deps.env.NODE_ENV !== 'test';
     if (monitoringOn) {
         recorder.start();
         app.use(recorder.middleware());
     }
     app.locals.monitoring = recorder;
-    app.use(express.json({ limit: "1mb" }));
+    app.use(express.json({ limit: '1mb' }));
     // Branding images arrive as the raw request body (no multipart parser needed).
-    app.use("/api/v1/tenants/current/branding", express.raw({ type: ALLOWED_IMAGE_TYPES, limit: "6mb" }));
+    app.use('/api/v1/tenants/current/branding', express.raw({ type: ALLOWED_IMAGE_TYPES, limit: '6mb' }));
+    // So is the agency email logo (all image types, so WebP/SVG get a clear "use PNG or JPEG" error).
+    app.use('/api/v1/platform/email/logo', express.raw({ type: ALLOWED_IMAGE_TYPES, limit: '6mb' }));
+    // Email attachments: any type here; email/attachments.ts checks what the bytes really are.
+    for (const path of ['/api/v1/email/attachments', '/api/v1/platform/email/attachments'])
+        app.use(path, express.raw({ type: () => true, limit: '11mb' }));
     // Student photos and documents are raw bodies too.
-    app.use("/api/v1/students", express.raw({
+    app.use('/api/v1/students', express.raw({
         type: [...DOCUMENT_TYPES, STUDENT_IMPORT_XLSX],
-        limit: "6mb",
+        limit: '6mb',
     }));
     // Proof of payment is a raw file body too.
-    app.use("/api/v1/fees", express.raw({
-        type: [...DOCUMENT_TYPES, "text/csv", "application/vnd.ms-excel"],
-        limit: "6mb",
+    app.use('/api/v1/fees', express.raw({
+        type: [...DOCUMENT_TYPES, 'text/csv', 'application/vnd.ms-excel'],
+        limit: '6mb',
     }));
     // Notice attachments (office and teacher app) are raw bodies too.
-    for (const path of ["/api/v1/notices", "/api/v1/teacher/notices"])
-        app.use(path, express.raw({ type: [...DOCUMENT_TYPES], limit: "6mb" }));
-    app.use("/api/v1/teachers", express.raw({
+    for (const path of ['/api/v1/notices', '/api/v1/teacher/notices'])
+        app.use(path, express.raw({ type: [...DOCUMENT_TYPES], limit: '6mb' }));
+    app.use('/api/v1/teachers', express.raw({
         type: [...DOCUMENT_TYPES, ...IMPORT_CONTENT_TYPES],
-        limit: "6mb",
+        limit: '6mb',
     }));
-    if (deps.env.NODE_ENV !== "test") {
+    if (deps.env.NODE_ENV !== 'test') {
         app.use(pinoHttp({
             logger: deps.log,
             genReqId: (req) => req.ctx.meta.requestId,
@@ -128,6 +137,10 @@ export function createApp(deps, svc, opts = {}) {
         ...planRoutes(svc.plans),
         ...billingRoutes(svc.billing),
         ...schoolPaymentRoutes(svc.schoolPayments),
+        ...emailRoutes(svc.email),
+        ...emailManageRoutes(deps),
+        ...publicEmailRoutes(deps),
+        ...emailServerRoutes(deps),
         ...auditRoutes(deps),
         ...classOverviewRoutes(svc.classOverview),
         ...academicRoutes(svc.academic),
@@ -211,10 +224,10 @@ export function createApp(deps, svc, opts = {}) {
         ? routes.filter((r) => !SIMPLE_MODE_HIDDEN_PATHS.some((re) => re.test(r.path)))
         : routes;
     mountRoutes(api, served, pipeline);
-    app.use("/api/v1", api);
-    const docsEnabled = deps.env.DOCS_ENABLED ?? deps.env.NODE_ENV !== "production";
+    app.use('/api/v1', api);
+    const docsEnabled = deps.env.DOCS_ENABLED ?? deps.env.NODE_ENV !== 'production';
     if (docsEnabled) {
-        app.get("/openapi.json", (_req, res) => {
+        app.get('/openapi.json', (_req, res) => {
             res.json(buildOpenApiDocument());
         });
     }

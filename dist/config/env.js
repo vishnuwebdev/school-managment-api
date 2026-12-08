@@ -47,7 +47,9 @@ const EnvSchema = z.object({
     /** Days between issuing a subscription invoice and its due date. */
     BILLING_DUE_DAYS: z.coerce.number().int().min(0).max(120).default(14),
     APP_BASE_URL: z.string().url().default('http://localhost:8080'),
-    MAIL_DRIVER: z.enum(['console', 'memory']).default('console'),
+    /** Where this API is reachable from the internet: email logos and (later) tracking links. */
+    PUBLIC_API_URL: z.string().url().default('http://localhost:4000'),
+    MAIL_DRIVER: z.enum(['console', 'memory', 'smtp']).default('console'),
     MAIL_FROM: z.string().default('no-reply@example.com'),
     /** Where uploaded files live. `s3` is reserved for the S3-compatible driver (not built yet). */
     STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
@@ -69,6 +71,11 @@ const EnvSchema = z.object({
     CACHE_TTL_SECONDS: z.coerce.number().int().nonnegative().default(60),
     OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
     DOCS_ENABLED: bool.optional(),
+    /**
+     * Lets the Super Admin wipe a school's data back to "just set up" (for testing). Off unless
+     * set; keep it off on production.
+     */
+    ALLOW_SCHOOL_WIPE: bool.default(false),
 });
 export function loadEnv(source = process.env) {
     const parsed = EnvSchema.safeParse(source);

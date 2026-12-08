@@ -1,6 +1,7 @@
 import { Worker } from 'bullmq';
 import { closeDeps, createDeps } from './bootstrap.js';
 import { processEvent, relayOutbox } from './events/processor.js';
+import { emailTick } from './modules/email/mailings.js';
 import { createEventsQueue, QUEUES } from './infrastructure/queue.js';
 import { createRedis } from './infrastructure/redis.js';
 /**
@@ -41,10 +42,16 @@ async function relayLoop() {
     }
 }
 void relayLoop();
+// Once a minute: re-send waiting emails (daily limit, temporary failures) and start
+// scheduled mailings. Both claim their rows, so a second worker is safe.
+const emailTimer = setInterval(() => {
+    emailTick(deps).catch((err) => deps.log.error({ err }, 'email tick failed'));
+}, 60_000);
 deps.log.info('worker started');
 async function shutdown(signal) {
     deps.log.info({ signal }, 'worker shutting down');
     running = false;
+    clearInterval(emailTimer);
     await worker.close();
     await queue.close();
     await connection.quit();

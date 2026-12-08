@@ -2,7 +2,7 @@ import { and, asc, count, desc, eq, inArray, like, or, sql } from 'drizzle-orm';
 import { academicClasses, academicSections, academicYears, enrollments, guardians, OPEN_ENROLLMENT_STATUSES, studentGuardians, students, } from '../../db/schema/index.js';
 import { recordChange } from '../../platform/record.js';
 import { todayIso } from '../../shared/dates.js';
-import { AuthorizationError, BusinessRuleError, ConflictError, isDuplicateKeyError, NotFoundError, } from '../../shared/errors.js';
+import { BusinessRuleError, ConflictError, isDuplicateKeyError, NotFoundError, } from '../../shared/errors.js';
 import { offsetOf, pageOf } from '../../shared/pagination.js';
 import { addHistory, likeOf, loadStudent, studentScope } from './support.js';
 const presentGuardian = (g) => ({
@@ -214,15 +214,12 @@ export class GuardianService {
         return row;
     }
     /**
-     * Create a parent with no child yet. Parents are reusable across children, so a parent who
-     * already has the same phone or email is reported (409 with the matches) unless the caller
-     * confirms the duplicate.
+     * Create a parent and link them to an existing student in one step: a guardian is never stored
+     * without a child. Parents are reusable across children, so a parent who already has the same
+     * phone or email is reported (409 with the matches) unless the caller confirms the duplicate.
      */
     async create(tenantId, input, principal, actor) {
-        // A parent with no child yet is outside every class scope, so only school-wide managers add them.
-        if (studentScope(principal, 'students.guardians.manage'))
-            throw new AuthorizationError('PERMISSION_DENIED', 'Adding a parent without a student needs school-wide access');
-        const { confirm_duplicate: confirm, ...fields } = input;
+        const { confirm_duplicate: confirm, student_id: studentId, relationship_type, relationship_label, is_primary, is_emergency_contact, can_pick_up, portal_access_allowed, ...fields } = input;
         if (!confirm) {
             const same = [];
             if (fields.phone)
@@ -239,8 +236,23 @@ export class GuardianService {
                     throw new ConflictError('DUPLICATE_RESOURCE', 'A parent with the same phone or email already exists. Link that parent instead, or confirm to create a new record.', { matches: matches.map(presentGuardian) });
             }
         }
-        const row = await this.db.transaction((tx) => this.createInTx(tx, tenantId, fields, actor));
-        return { ...presentGuardian(row), students: [] };
+        // loadStudent checks the student exists in this school and is in the caller's class scope.
+        const linkId = await this.db.transaction(async (tx) => {
+            await loadStudent(tx, tenantId, studentId, principal, 'students.guardians.manage', {
+                lock: true,
+            });
+            return this.linkInTx(tx, tenantId, studentId, {
+                guardian: fields,
+                relationship_type,
+                relationship_label,
+                is_primary,
+                is_emergency_contact,
+                can_pick_up,
+                portal_access_allowed,
+            }, actor);
+        });
+        const link = await this.linkView(this.db, tenantId, linkId);
+        return this.get(tenantId, link.guardian.id, principal);
     }
     /** Link a guardian to a student inside the caller's transaction (student already locked). */
     async linkInTx(tx, tenantId, studentId, input, actor) {

@@ -13,10 +13,14 @@
  * The full model's code stays in place (PRODUCT_MODE=full) so it can be brought back later.
  */
 export const isSimpleMode = (env) => env.PRODUCT_MODE !== 'full';
-/** The two per-school app switches and the feature each one turns on. */
+/**
+ * The per-school switches and the feature each one turns on. Off until the Super Admin switches
+ * it on. `email` is not an app: it is held back from schools until the module is finished.
+ */
 export const APP_FEATURES = {
     teacher_app: 'teachers.mobile_app',
     parent_app: 'parent_portal',
+    email: 'email',
 };
 /**
  * Features that only make sense while an app is on, so the office does not see them otherwise:

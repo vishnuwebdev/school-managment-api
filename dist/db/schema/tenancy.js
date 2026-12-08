@@ -1,4 +1,4 @@
-import { char, index, int, json, mysqlEnum, mysqlTable, text, tinyint, uniqueIndex, varchar, } from 'drizzle-orm/mysql-core';
+import { boolean, char, index, int, json, mysqlEnum, mysqlTable, text, tinyint, uniqueIndex, varchar, } from 'drizzle-orm/mysql-core';
 import { createdAt, dt, id, ref, updatedAt, version } from './_columns.js';
 import { SCHOOL_REQUEST_STATUS, TENANT_STATUS } from './enums.js';
 /** Tenant = School in V1. Profile lives here; configuration lives in tenant_settings. */
@@ -51,6 +51,10 @@ export const tenantSettings = mysqlTable('tenant_settings', {
     storageLimitMb: int('storage_limit_mb'),
     /** Estimated database size threshold in MB; flags the school on the Usage page. NULL = none. */
     databaseLimitMb: int('database_limit_mb'),
+    /** The super admin lets this school send through its own mail server (5 Dec 2026). */
+    emailOwnServerAllowed: boolean('email_own_server_allowed').notNull().default(false),
+    /** Most emails a day this school may send through the shared server. NULL = no limit. */
+    emailDailyLimit: int('email_daily_limit'),
     version: version(),
     updatedBy: ref('updated_by'),
     createdAt: createdAt(),

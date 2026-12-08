@@ -32,7 +32,7 @@ export class TimetableConfigService {
         return this.deps.db;
     }
     /**
-     * Idempotent, concurrency-safe creation of the school's settings row (Mon–Fri).
+     * Idempotent, concurrency-safe creation of the school's settings row (Mon–Sat).
      * Runs on every timetable path, BEFORE the caller opens its transaction.
      */
     async ensureSettings(tenantId) {
