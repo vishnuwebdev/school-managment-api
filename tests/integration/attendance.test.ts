@@ -1630,7 +1630,9 @@ describe('scope narrowing', () => {
       ).status,
     ).toBe(404);
     const today = await t.get('/attendance/today');
-    const secIds = today.body.data.sections.map((x: { section: { id: string } }) => x.section.id);
+    const secIds = today.body.data.sections.map(
+      (x: { section: { id: string } | null }) => x.section?.id,
+    );
     expect(secIds).toEqual([mine]);
     expect((await t.get(`/students/${sMine.id}/attendance`)).status).toBe(200);
     expect((await t.get(`/students/${sTheirs.id}/attendance`)).status).toBe(404);
@@ -1805,7 +1807,7 @@ describe('plan and tenant isolation', () => {
       (await b.get('/attendance/corrections')).body.data.map((x: { id: string }) => x.id),
     ).not.toContain(corr.body.data.id);
     const todayIds = (await b.get('/attendance/today')).body.data.sections.map(
-      (x: { section: { id: string } }) => x.section.id,
+      (x: { section: { id: string } | null }) => x.section?.id,
     );
     expect(todayIds).not.toContain(sec);
     const def = await b.get('/attendance/reports/defaulters?threshold=100');
@@ -2149,7 +2151,7 @@ describe('reports (hand-computed fixtures)', () => {
     const d = res.body.data;
     expect(d.date).toBe(today);
     const bySec = Object.fromEntries(
-      d.sections.map((s: { section: { id: string } }) => [s.section.id, s]),
+      d.sections.map((s: { section: { id: string } | null }) => [s.section?.id, s]),
     );
     expect(bySec[sec]).toMatchObject({
       state: 'DRAFT',
@@ -2171,9 +2173,10 @@ describe('reports (hand-computed fixtures)', () => {
       marked_count: 0,
       session_id: null,
     }); // 'Nomark'
+    // + Grade8, a class without sections: its own (empty) register since 2026-12-22.
     expect(d.totals).toMatchObject({
-      sections: 2,
-      not_started: 1,
+      sections: 3,
+      not_started: 2,
       draft: 1,
       submitted: 0,
       final: 0,
@@ -2182,7 +2185,7 @@ describe('reports (hand-computed fixtures)', () => {
     // a past day with a FINAL register
     const past = await ra.get(`/attendance/today?date=${dayN(1)}`);
     const row = past.body.data.sections.find(
-      (s: { section: { id: string } }) => s.section.id === sec,
+      (s: { section: { id: string } | null }) => s.section?.id === sec,
     );
     expect(row).toMatchObject({ state: 'FINAL', roster_size: 4, marked_count: 4 });
     expect(row.counts).toMatchObject({ present: 1, absent: 2, half_day: 1 });
@@ -2204,7 +2207,7 @@ describe('reports (hand-computed fixtures)', () => {
     expect(ev.status, JSON.stringify(ev.body)).toBe(201);
     const d = (await ra.get(`/attendance/today?date=${day}`)).body.data;
     const bySec = Object.fromEntries(
-      d.sections.map((s: { section: { id: string } }) => [s.section.id, s]),
+      d.sections.map((s: { section: { id: string } | null }) => [s.section?.id, s]),
     );
     expect(bySec[sec2].day_off).toEqual({ reason: 'HOLIDAY', name: 'R2 outing' });
     // the rest of the school is open unless that date is a weekly off
@@ -2277,5 +2280,64 @@ describe('reports (hand-computed fixtures)', () => {
     // the principal has it
     const principal = await h.addMember(ra, [{ role_id: await h.roleId(ra, 'PRINCIPAL') }]);
     expect((await principal.api.get('/attendance/reports/defaulters/export')).status).toBe(200);
+  });
+});
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = Record<string, any>;
+
+describe('a class without sections (2026-12-22)', () => {
+  it('is its own register: listed, opened, marked and reported; once split, sections take over', async () => {
+    const school = await h.provisionSchool();
+    const a = school.admin.api;
+    const st = await structure(a, 'N');
+    const ids = await statusIds(a);
+    const kid = await a.post('/students', {
+      first_name: 'Asha',
+      last_name: uniq('Fam'),
+      gender: 'FEMALE',
+      enrollment: { academic_year_id: st.yearId, class_id: st.classId, start_date: daysAgo(60) },
+    });
+    expect(kid.status, JSON.stringify(kid.body)).toBe(201);
+    const date = daysAgo(1);
+
+    const today = (await a.get(`/attendance/today?date=${date}`)).body.data;
+    const card = today.sections.find((s: Json) => s.class.id === st.classId);
+    expect(card).toMatchObject({ section: null, state: 'NOT_STARTED', roster_size: 1 });
+
+    const opened = await a.post('/attendance/sessions', {
+      class_id: st.classId,
+      session_date: date,
+    });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const s = opened.body.data as Session & { section: unknown };
+    expect(s.section).toBeNull();
+    expect(rosterIds(s)).toEqual([kid.body.data.id]);
+    const again = await a.post('/attendance/sessions', {
+      class_id: st.classId,
+      session_date: date,
+    });
+    expect(again.status).toBe(200);
+    expect(again.body.data.id).toBe(s.id);
+    const saved = await mark(a, s.id, [{ student_id: kid.body.data.id, status_id: ids.PRESENT }]);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+
+    const reg = await a.get(
+      `/attendance/register?class_id=${st.classId}&date_from=${date}&date_to=${date}`,
+    );
+    expect(reg.status, JSON.stringify(reg.body)).toBe(200);
+    expect(reg.body.data.section).toBeNull();
+    expect(reg.body.data.students).toHaveLength(1);
+    expect((await a.get('/attendance/register?date_from=x')).status).toBe(422);
+
+    // The class gets a section: attendance is now taken per section.
+    await newSection(a, st);
+    const refused = await a.post('/attendance/sessions', {
+      class_id: st.classId,
+      session_date: daysAgo(2),
+    });
+    expect(refused.body.error?.details?.reason).toBe('CLASS_HAS_SECTIONS');
+    const after = (await a.get(`/attendance/today?date=${date}`)).body.data;
+    expect(after.sections.some((x: Json) => x.class.id === st.classId && !x.section)).toBe(false);
   });
 });

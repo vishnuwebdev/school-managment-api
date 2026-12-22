@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { sql, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Deps } from '../../container.js';
-import { academicClasses, academicSections, academicYears } from '../../db/schema/index.js';
+import { academicYears } from '../../db/schema/index.js';
 import { recordChange } from '../../platform/record.js';
 import { csvLine } from '../../shared/csv.js';
 import { NotFoundError, ValidationError } from '../../shared/errors.js';
@@ -35,7 +35,9 @@ import {
   round2,
   rows,
   schoolToday,
-  sectionInScope,
+  loadPlace,
+  placeSection,
+  placeSql,
   type Caller,
 } from './support.js';
 
@@ -85,23 +87,6 @@ export class ReportService {
     });
   }
 
-  private async sectionFor(c: Caller, sectionId: string) {
-    const [row] = await this.db
-      .select({
-        sec: academicSections,
-        className: academicClasses.name,
-        classCode: academicClasses.code,
-        yearCode: academicYears.code,
-      })
-      .from(academicSections)
-      .innerJoin(academicClasses, eq(academicClasses.id, academicSections.classId))
-      .innerJoin(academicYears, eq(academicYears.id, academicSections.academicYearId))
-      .where(and(eq(academicSections.id, sectionId), eq(academicSections.tenantId, c.tenantId)));
-    if (!row || !sectionInScope(c.principal, 'attendance.read', row.sec))
-      throw new NotFoundError('Section');
-    return row;
-  }
-
   // ---- today -------------------------------------------------------------------
 
   /** Per-section state of the day's DAILY register for the active academic year. */
@@ -135,19 +120,17 @@ export class ReportService {
       counts: emptyCounts(),
     };
     if (!year) return { date, day_off: schoolDayOff, academic_year: null, totals, sections: [] };
-    const conds: SQL[] = [
-      sql`sec.tenant_id = ${c.tenantId}`,
-      sql`sec.academic_year_id = ${year.id}`,
-      sql`sec.status = 'ACTIVE'`,
-    ];
+    const conds: SQL[] = [];
     const scope = placementScope(c.principal, 'attendance.read', {
-      section: sql`sec.id`,
-      klass: sql`sec.class_id`,
+      section: sql`p.section_id`,
+      klass: sql`p.class_id`,
     });
     if (scope) conds.push(scope);
+    // Every active section, plus every active class that has no sections this year (its
+    // register is the whole class: section NULL).
     const data = await rows<Row>(
       this.db,
-      sql`select sec.id as section_id, sec.code as sec_code, sec.name as sec_name,
+      sql`select p.section_id, p.sec_code, p.sec_name,
         cl.id as class_id, cl.code as cl_code, cl.name as cl_name,
         s.id as session_id, s.status as session_status,
         count(r.id) as marked,
@@ -158,19 +141,36 @@ export class ReportService {
         coalesce(sum(st.category = 'EXCUSED'), 0) as c_excused,
         coalesce(sum(st.category = 'LEAVE'), 0) as c_leave,
         coalesce(sum(st.category = 'OTHER'), 0) as c_other
-      from academic_sections sec
-      join academic_classes cl on cl.tenant_id = sec.tenant_id and cl.id = sec.class_id
-      left join attendance_sessions s on s.tenant_id = sec.tenant_id and s.section_id = sec.id
+      from (
+        select sec.id as section_id, sec.code as sec_code, sec.name as sec_name, sec.class_id
+        from academic_sections sec
+        where sec.tenant_id = ${c.tenantId} and sec.academic_year_id = ${year.id}
+          and sec.status = 'ACTIVE'
+        union all
+        select null, null, null, k.id
+        from academic_classes k
+        where k.tenant_id = ${c.tenantId} and k.status = 'ACTIVE'
+          and not exists (select 1 from academic_sections x
+            where x.tenant_id = k.tenant_id and x.class_id = k.id
+              and x.academic_year_id = ${year.id} and x.status in ('ACTIVE', 'DRAFT'))
+      ) p
+      join academic_classes cl on cl.tenant_id = ${c.tenantId} and cl.id = p.class_id
+      left join attendance_sessions s on s.tenant_id = ${c.tenantId}
         and s.attendance_type = 'DAILY' and s.session_date = ${date}
+        and s.academic_year_id = ${year.id}
+        and (s.section_id = p.section_id
+          or (p.section_id is null and s.section_id is null and s.class_id = p.class_id))
       left join attendance_records r on r.tenant_id = s.tenant_id and r.session_id = s.id
       left join attendance_statuses st on st.tenant_id = r.tenant_id and st.id = r.status_id
-      where ${sql.join(conds, sql` and `)}
-      group by sec.id, sec.code, sec.name, cl.id, cl.code, cl.name, cl.sequence, s.id, s.status
-      order by cl.sequence, cl.name, sec.name`,
+      ${conds.length ? sql`where ${sql.join(conds, sql` and `)}` : sql``}
+      group by p.section_id, p.sec_code, p.sec_name, cl.id, cl.code, cl.name, cl.sequence, s.id, s.status
+      order by cl.sequence, cl.name, p.sec_name`,
     );
-    const sizes = await rows<{ section_id: string; n: number }>(
+    const placeKey = (sectionId: unknown, classId: unknown) =>
+      sectionId ? String(sectionId) : `C${String(classId)}`;
+    const sizes = await rows<{ section_id: string | null; class_id: string; n: number }>(
       this.db,
-      sql`select e.section_id, count(distinct e.student_id) as n
+      sql`select e.section_id, e.class_id, count(distinct e.student_id) as n
         from enrollments e
         where e.tenant_id = ${c.tenantId} and e.academic_year_id = ${year.id}
           and e.status in (${sql.join(
@@ -178,9 +178,9 @@ export class ReportService {
             sql`, `,
           )})
           and e.start_date <= ${date} and (e.end_date is null or e.end_date > ${date})
-        group by e.section_id`,
+        group by e.class_id, e.section_id`,
     );
-    const sizeOf = new Map(sizes.map((s) => [s.section_id, num(s.n)]));
+    const sizeOf = new Map(sizes.map((s) => [placeKey(s.section_id, s.class_id), num(s.n)]));
     const teacherOf = await this.classTeachers(c.tenantId);
     const lastMark = await this.lastMarks(
       c.tenantId,
@@ -202,7 +202,7 @@ export class ReportService {
       const rosterSize =
         state === 'SUBMITTED' || state === 'FINAL'
           ? marked
-          : (sizeOf.get(String(r.section_id)) ?? 0);
+          : (sizeOf.get(placeKey(r.section_id, r.class_id)) ?? 0);
       totals.sections++;
       totals[state.toLowerCase() as 'not_started' | 'draft' | 'submitted' | 'final']++;
       totals.roster_size += rosterSize;
@@ -210,7 +210,8 @@ export class ReportService {
       for (const k of Object.keys(counts) as (keyof CategoryCounts)[])
         totals.counts[k] += counts[k];
       return {
-        section: { id: r.section_id, code: r.sec_code, name: r.sec_name },
+        // null = a class without sections: the register is the whole class.
+        section: r.section_id ? { id: r.section_id, code: r.sec_code, name: r.sec_name } : null,
         class: { id: r.class_id, code: r.cl_code, name: r.cl_name },
         session_id: (r.session_id as string | null) ?? null,
         state,
@@ -220,9 +221,9 @@ export class ReportService {
         day_off: offFor({
           kind: 'class',
           classId: String(r.class_id),
-          sectionId: String(r.section_id),
+          sectionId: r.section_id ? String(r.section_id) : undefined,
         }),
-        class_teacher: teacherOf.get(String(r.section_id)) ?? null,
+        class_teacher: r.section_id ? (teacherOf.get(String(r.section_id)) ?? null) : null,
         last_marked_by: lastMark.get(String(r.session_id))?.by ?? null,
         last_marked_at: lastMark.get(String(r.session_id))?.at ?? null,
       };
@@ -287,13 +288,26 @@ export class ReportService {
 
   // ---- register / monthly (shared matrix) ------------------------------------------
 
-  private async matrix(c: Caller, sectionId: string, from: string, to: string) {
-    const sec = await this.sectionFor(c, sectionId);
+  private async matrix(
+    c: Caller,
+    place: { section_id?: string; class_id?: string; academic_year_id?: string },
+    from: string,
+    to: string,
+  ) {
+    const p = await loadPlace(
+      this.db,
+      c.tenantId,
+      c.principal,
+      'attendance.read',
+      place,
+      false,
+      true,
+    );
     const sessions = await rows<{ id: string; date: string; status: string }>(
       this.db,
       sql`select s.id, date_format(s.session_date, '%Y-%m-%d') as date, s.status
         from attendance_sessions s
-        where s.tenant_id = ${c.tenantId} and s.section_id = ${sec.sec.id}
+        where s.tenant_id = ${c.tenantId} and ${placeSql('s', p)}
           and s.attendance_type = 'DAILY' and s.session_date between ${from} and ${to}
         order by s.session_date`,
     );
@@ -307,15 +321,16 @@ export class ReportService {
       join attendance_sessions s on s.tenant_id = r.tenant_id and s.id = r.session_id
       join attendance_statuses st on st.tenant_id = r.tenant_id and st.id = r.status_id
       join students stu on stu.tenant_id = r.tenant_id and stu.id = r.student_id
-      where r.tenant_id = ${c.tenantId} and s.section_id = ${sec.sec.id}
+      where r.tenant_id = ${c.tenantId} and ${placeSql('s', p)}
         and s.attendance_type = 'DAILY' and s.session_date between ${from} and ${to}`,
     );
     const eligible = await this.sessions.eligible(
       this.db,
       {
         tenantId: c.tenantId,
-        sectionId: sec.sec.id,
-        academicYearId: sec.sec.academicYearId,
+        classId: p.classId,
+        sectionId: p.sectionId,
+        academicYearId: p.academicYearId,
         sessionDate: to,
       },
       false,
@@ -394,7 +409,7 @@ export class ReportService {
         a.student.first.localeCompare(b.student.first) ||
         a.student.id.localeCompare(b.student.id),
     );
-    return { sec, sessions, recs, students };
+    return { p, sessions, recs, students };
   }
 
   private studentRow(s: Awaited<ReturnType<ReportService['matrix']>>['students'][number]) {
@@ -422,11 +437,11 @@ export class ReportService {
   async register(c: Caller, q: z.infer<typeof RegisterQuery>) {
     await this.config.ensureDefaults(c.tenantId);
     this.checkRange(q.date_from, q.date_to, MAX_REGISTER_DAYS);
-    const m = await this.matrix(c, q.section_id, q.date_from, q.date_to);
+    const m = await this.matrix(c, q, q.date_from, q.date_to);
     return {
-      section: { id: m.sec.sec.id, code: m.sec.sec.code, name: m.sec.sec.name },
-      class: { id: m.sec.sec.classId, code: m.sec.classCode, name: m.sec.className },
-      academic_year: { id: m.sec.sec.academicYearId, code: m.sec.yearCode },
+      section: placeSection(m.p),
+      class: { id: m.p.classId, code: m.p.classCode, name: m.p.className },
+      academic_year: { id: m.p.academicYearId, code: m.p.yearCode },
       date_from: q.date_from,
       date_to: q.date_to,
       dates: m.sessions.map((s) => ({ date: s.date, session_id: s.id, session_status: s.status })),
@@ -437,7 +452,7 @@ export class ReportService {
   async monthly(c: Caller, q: z.infer<typeof MonthlyQuery>) {
     await this.config.ensureDefaults(c.tenantId);
     const { from, to } = monthRange(q.month);
-    const m = await this.matrix(c, q.section_id, from, to);
+    const m = await this.matrix(c, q, from, to);
     const days = m.sessions.map((s) => {
       const counts = emptyCounts();
       let marked = 0;
@@ -467,8 +482,8 @@ export class ReportService {
       absent += s.absent_units;
     }
     return {
-      section: { id: m.sec.sec.id, code: m.sec.sec.code, name: m.sec.sec.name },
-      class: { id: m.sec.sec.classId, code: m.sec.classCode, name: m.sec.className },
+      section: placeSection(m.p),
+      class: { id: m.p.classId, code: m.p.classCode, name: m.p.className },
       month: q.month,
       date_from: from,
       date_to: to,
@@ -496,12 +511,12 @@ export class ReportService {
   async monthGrid(c: Caller, q: z.infer<typeof MonthlyQuery>) {
     await this.config.ensureDefaults(c.tenantId);
     const { from, to } = monthRange(q.month);
-    const m = await this.matrix(c, q.section_id, from, to);
+    const m = await this.matrix(c, q, from, to);
     const today = await schoolToday(this.db, c.tenantId, this.deps.clock);
     const cal = await this.calendar.workingDays(c.tenantId, from, to, {
       kind: 'class',
-      classId: m.sec.sec.classId,
-      sectionId: m.sec.sec.id,
+      classId: m.p.classId,
+      sectionId: m.p.sectionId ?? undefined,
     });
     const offOn = new Map(cal.off_days.map((d) => [d.date, d]));
     const sessionOn = new Map(m.sessions.map((s) => [s.date, s]));
@@ -590,8 +605,8 @@ export class ReportService {
     }
     const schoolDays = dates.filter((d) => !offOn.has(d) && d <= today).length;
     return {
-      section: { id: m.sec.sec.id, code: m.sec.sec.code, name: m.sec.sec.name },
-      class: { id: m.sec.sec.classId, code: m.sec.classCode, name: m.sec.className },
+      section: placeSection(m.p),
+      class: { id: m.p.classId, code: m.p.classCode, name: m.p.className },
       month: q.month,
       date_from: from,
       date_to: to,
@@ -672,7 +687,7 @@ export class ReportService {
       from attendance_records r
       join attendance_sessions s on s.tenant_id = r.tenant_id and s.id = r.session_id
       join attendance_statuses st on st.tenant_id = r.tenant_id and st.id = r.status_id
-      join academic_sections sec on sec.tenant_id = s.tenant_id and sec.id = s.section_id
+      left join academic_sections sec on sec.tenant_id = s.tenant_id and sec.id = s.section_id
       join academic_classes cl on cl.tenant_id = s.tenant_id and cl.id = s.class_id
       where ${sql.join(conds, sql` and `)}
       order by s.session_date asc`,
@@ -718,7 +733,7 @@ export class ReportService {
         session_id: r.session_id,
         session_date: r.date,
         class: { name: r.cl_name },
-        section: { id: r.section_id, name: r.sec_name },
+        section: r.section_id ? { id: r.section_id, name: r.sec_name } : null,
         status: {
           id: r.status_id,
           code: r.status_code,

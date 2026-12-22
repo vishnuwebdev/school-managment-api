@@ -414,6 +414,13 @@
       "when": 1794900000000,
       "tag": "0058_class_timetable_to_section",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "5",
+      "when": 1795000000000,
+      "tag": "0059_attendance_class_without_sections",
+      "breakpoints": true
     }
   ]
 }

@@ -105,8 +105,11 @@ export const attendanceSessions = mysqlTable(
     attendanceType: mysqlEnum('attendance_type', ATTENDANCE_TYPE).notNull().default('DAILY'),
     academicYearId: ref('academic_year_id').notNull(),
     classId: ref('class_id').notNull(),
-    /** Always set: the register is per section. Derived from the section, never trusted from the client. */
-    sectionId: ref('section_id').notNull(),
+    /**
+     * The register's section; NULL = a class without sections (its students are enrolled in
+     * the class only). Derived from the section / class, never trusted from the client.
+     */
+    sectionId: ref('section_id'),
     sessionDate: date('session_date', { mode: 'string' }).notNull(),
     subjectOfferingId: ref('subject_offering_id'),
     /** The recorder's teacher record, when their login is linked to one. Context, not authorization. */
@@ -114,11 +117,11 @@ export const attendanceSessions = mysqlTable(
     periodLabel: varchar('period_label', { length: 40 }),
     status: mysqlEnum('status', ATTENDANCE_SESSION_STATUS).notNull().default('DRAFT'),
     /**
-     * Generated: one DAILY session per year+section+date; one SUBJECT session per
-     * offering+section+date+period. UNIQUE on it (with tenant) forbids competing sessions.
+     * Generated: one DAILY session per year+section (or class without sections)+date; one
+     * SUBJECT session per offering+section (or class)+date+period. UNIQUE on it (with tenant) forbids competing sessions.
      */
     sessionKey: varchar('session_key', { length: 200 }).generatedAlwaysAs(
-      sql`(IF(\`attendance_type\` = 'DAILY', CONCAT('D:', \`academic_year_id\`, ':', \`section_id\`, ':', \`session_date\`), CONCAT('S:', IFNULL(\`subject_offering_id\`, ''), ':', \`section_id\`, ':', \`session_date\`, ':', IFNULL(\`period_label\`, ''))))`,
+      sql`(IF(\`attendance_type\` = 'DAILY', CONCAT('D:', \`academic_year_id\`, ':', IFNULL(\`section_id\`, CONCAT('C', \`class_id\`)), ':', \`session_date\`), CONCAT('S:', IFNULL(\`subject_offering_id\`, ''), ':', IFNULL(\`section_id\`, CONCAT('C', \`class_id\`)), ':', \`session_date\`, ':', IFNULL(\`period_label\`, ''))))`,
       { mode: 'virtual' },
     ),
     startedAt: dt('started_at').notNull(),
