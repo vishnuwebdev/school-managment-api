@@ -150,13 +150,15 @@ export class DashboardService {
             percent: percentage(num(r.present), num(r.marked)),
             marked: num(r.marked),
         }));
-        const label = (x) => x.section.name && x.section.name !== x.class.name
+        const label = (x) => x.section?.name && x.section.name !== x.class.name
             ? `${x.class.name} · ${x.section.name}`
             : x.class.name;
         const pick = (state) => t.sections
             .filter((x) => x.state === state)
             .map((x) => ({
-            section_id: String(x.section.id),
+            // null = a class without sections (class_id is its register).
+            section_id: x.section ? String(x.section.id) : null,
+            class_id: String(x.class.id),
             label: label(x),
             session_id: x.session_id,
         }));

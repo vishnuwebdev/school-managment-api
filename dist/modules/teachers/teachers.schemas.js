@@ -1,3 +1,4 @@
+import { inIndia } from '../../shared/address.js';
 import { z } from 'zod';
 import { ASSIGNMENT_ROLE, EMPLOYMENT_TYPE, GENDER, QUALIFICATION_TYPE, TEACHER_STATUS, TEACHING_ASSIGNMENT_STATUS, } from '../../db/schema/index.js';
 import { PaginationQuery } from '../../shared/pagination.js';
@@ -19,7 +20,8 @@ const Address = z
     country: z.string().length(2).toUpperCase().nullable().optional(),
 })
     .nullable()
-    .optional();
+    .optional()
+    .transform(inIndia);
 const Phone = z
     .string()
     .trim()

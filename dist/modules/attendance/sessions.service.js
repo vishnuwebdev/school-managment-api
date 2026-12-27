@@ -4,7 +4,7 @@ import { recordChange } from '../../platform/record.js';
 import { BusinessRuleError, ConflictError, isDuplicateKeyError, NotFoundError, ValidationError, } from '../../shared/errors.js';
 import { offsetOf, pageOf } from '../../shared/pagination.js';
 import { fullName } from '../students/support.js';
-import { assertEditWindow, canUseType, loadStatuses, num, placementScope, readSettings, requireSubjectFeature, rows, schoolToday, sectionInScope, validationIssue, } from './support.js';
+import { assertEditWindow, canUseType, loadStatuses, num, placementScope, readSettings, requireSubjectFeature, rows, schoolToday, loadPlace, placeSection, validationIssue, } from './support.js';
 /** Enrollment states that can put a student on a register for a past or current date. */
 export const ROSTER_ENROLLMENT_STATUSES = [
     'ACTIVE',
@@ -87,7 +87,7 @@ export class SessionService {
             .from(attendanceSessions)
             .innerJoin(academicYears, and(eq(academicYears.tenantId, attendanceSessions.tenantId), eq(academicYears.id, attendanceSessions.academicYearId)))
             .innerJoin(academicClasses, and(eq(academicClasses.tenantId, attendanceSessions.tenantId), eq(academicClasses.id, attendanceSessions.classId)))
-            .innerJoin(academicSections, and(eq(academicSections.tenantId, attendanceSessions.tenantId), eq(academicSections.id, attendanceSessions.sectionId)))
+            .leftJoin(academicSections, and(eq(academicSections.tenantId, attendanceSessions.tenantId), eq(academicSections.id, attendanceSessions.sectionId)))
             .leftJoin(subjectOfferings, and(eq(subjectOfferings.tenantId, attendanceSessions.tenantId), eq(subjectOfferings.id, attendanceSessions.subjectOfferingId)))
             .leftJoin(subjects, eq(subjects.id, subjectOfferings.subjectId))
             .leftJoin(teachers, and(eq(teachers.tenantId, attendanceSessions.tenantId), eq(teachers.id, attendanceSessions.teacherId)));
@@ -99,7 +99,11 @@ export class SessionService {
             attendance_type: s.attendanceType,
             academic_year: { id: s.academicYearId, code: r.yearCode },
             class: { id: s.classId, code: r.classCode, name: r.className },
-            section: { id: s.sectionId, code: r.sectionCode, name: r.sectionName },
+            section: placeSection({
+                sectionId: s.sectionId,
+                sectionCode: r.sectionCode,
+                sectionName: r.sectionName,
+            }),
             session_date: s.sessionDate,
             subject_offering: s.subjectOfferingId
                 ? {
@@ -159,7 +163,9 @@ export class SessionService {
         })
             .from(enrollments)
             .innerJoin(students, and(eq(students.tenantId, enrollments.tenantId), eq(students.id, enrollments.studentId)))
-            .where(and(eq(enrollments.tenantId, s.tenantId), eq(enrollments.sectionId, s.sectionId), eq(enrollments.academicYearId, s.academicYearId), inArray(enrollments.status, [...ROSTER_ENROLLMENT_STATUSES]), lte(enrollments.startDate, s.sessionDate), or(isNull(enrollments.endDate), gt(enrollments.endDate, s.sessionDate))))
+            .where(and(eq(enrollments.tenantId, s.tenantId), s.sectionId
+            ? eq(enrollments.sectionId, s.sectionId)
+            : and(eq(enrollments.classId, s.classId), isNull(enrollments.sectionId)), eq(enrollments.academicYearId, s.academicYearId), inArray(enrollments.status, [...ROSTER_ENROLLMENT_STATUSES]), lte(enrollments.startDate, s.sessionDate), or(isNull(enrollments.endDate), gt(enrollments.endDate, s.sessionDate))))
             .orderBy(asc(students.lastName), asc(students.firstName), asc(students.id));
         const found = await (lock ? q.for('update') : q);
         const byStudent = new Map();
@@ -315,7 +321,7 @@ export class SessionService {
         sum(r.present_weight) as present_units
       from attendance_sessions s
       join academic_classes cl on cl.tenant_id = s.tenant_id and cl.id = s.class_id
-      join academic_sections sec on sec.tenant_id = s.tenant_id and sec.id = s.section_id
+      left join academic_sections sec on sec.tenant_id = s.tenant_id and sec.id = s.section_id
       left join subject_offerings so on so.tenant_id = s.tenant_id and so.id = s.subject_offering_id
       left join subjects sub on sub.id = so.subject_id
       left join attendance_records r on r.tenant_id = s.tenant_id and r.session_id = s.id
@@ -329,7 +335,11 @@ export class SessionService {
             attendance_type: r.attendance_type,
             academic_year_id: r.academic_year_id,
             class: { id: r.class_id, code: r.cl_code, name: r.cl_name },
-            section: { id: r.section_id, code: r.sec_code, name: r.sec_name },
+            section: placeSection({
+                sectionId: r.section_id,
+                sectionCode: r.sec_code,
+                sectionName: r.sec_name,
+            }),
             session_date: r.session_date,
             subject_offering_id: r.subject_offering_id,
             subject_name: r.subject_name,
@@ -367,13 +377,7 @@ export class SessionService {
         if (input.attendance_type === 'SUBJECT' && !input.subject_offering_id)
             throw validationIssue('subject_offering_id', 'A subject offering is required for SUBJECT attendance');
         const out = await this.db.transaction(async (tx) => {
-            const [section] = await tx
-                .select()
-                .from(academicSections)
-                .where(and(eq(academicSections.id, input.section_id), eq(academicSections.tenantId, c.tenantId)))
-                .for('update');
-            if (!section || !sectionInScope(c.principal, 'attendance.mark', section))
-                throw new NotFoundError('Section');
+            const section = await loadPlace(tx, c.tenantId, c.principal, 'attendance.mark', input, 'update');
             const [year] = await tx
                 .select()
                 .from(academicYears)
@@ -384,16 +388,14 @@ export class SessionService {
             if (year.status !== 'ACTIVE')
                 throw new BusinessRuleError('INVALID_STATE', 'Attendance can only be recorded in the active academic year', { academic_year_status: year.status });
             if (section.status !== 'ACTIVE')
-                throw new BusinessRuleError('INVALID_STATE', 'The section is not active', {
-                    section_status: section.status,
-                });
+                throw new BusinessRuleError('INVALID_STATE', `The ${section.sectionId ? 'section' : 'class'} is not active`, { section_status: section.status });
             const today = await schoolToday(tx, c.tenantId, this.deps.clock);
             if (input.session_date > today)
                 throw validationIssue('session_date', 'Attendance cannot be recorded for a future date');
             if (input.session_date < year.startDate || input.session_date > year.endDate)
                 throw validationIssue('session_date', `The date is outside the academic year (${year.startDate} to ${year.endDate})`);
             // No attendance on a weekly off day or a holiday that applies to this class.
-            const off = await this.calendar.dayOff(c.tenantId, input.session_date, { kind: 'class', classId: section.classId, sectionId: section.id }, tx);
+            const off = await this.calendar.dayOff(c.tenantId, input.session_date, { kind: 'class', classId: section.classId, sectionId: section.sectionId ?? undefined }, tx);
             if (off)
                 throw new BusinessRuleError('OPERATION_NOT_ALLOWED', `No school on this day: ${off.reason === 'HOLIDAY' ? `holiday (${off.name})` : `weekly off (${off.name})`}`, { field: 'session_date', day_off: off });
             const settings = await readSettings(tx, c.tenantId, 'update');
@@ -410,12 +412,14 @@ export class SessionService {
                 if (o.status !== 'ACTIVE' ||
                     o.academicYearId !== section.academicYearId ||
                     o.classId !== section.classId ||
-                    (o.sectionId !== null && o.sectionId !== section.id))
+                    (o.sectionId !== null && o.sectionId !== section.sectionId))
                     throw new BusinessRuleError('OPERATION_NOT_ALLOWED', 'The subject offering is not active for this section');
                 offeringId = o.id;
             }
             const periodLabel = input.attendance_type === 'SUBJECT' ? (input.period_label ?? null) : null;
-            const sameSession = and(eq(attendanceSessions.tenantId, c.tenantId), eq(attendanceSessions.attendanceType, input.attendance_type), eq(attendanceSessions.academicYearId, section.academicYearId), eq(attendanceSessions.sectionId, section.id), eq(attendanceSessions.sessionDate, input.session_date), offeringId
+            const sameSession = and(eq(attendanceSessions.tenantId, c.tenantId), eq(attendanceSessions.attendanceType, input.attendance_type), eq(attendanceSessions.academicYearId, section.academicYearId), section.sectionId
+                ? eq(attendanceSessions.sectionId, section.sectionId)
+                : and(eq(attendanceSessions.classId, section.classId), isNull(attendanceSessions.sectionId)), eq(attendanceSessions.sessionDate, input.session_date), offeringId
                 ? eq(attendanceSessions.subjectOfferingId, offeringId)
                 : isNull(attendanceSessions.subjectOfferingId), periodLabel
                 ? eq(attendanceSessions.periodLabel, periodLabel)
@@ -438,7 +442,7 @@ export class SessionService {
                     attendanceType: input.attendance_type,
                     academicYearId: section.academicYearId,
                     classId: section.classId,
-                    sectionId: section.id,
+                    sectionId: section.sectionId,
                     sessionDate: input.session_date,
                     subjectOfferingId: offeringId,
                     teacherId: teacher?.id ?? null,
@@ -455,7 +459,7 @@ export class SessionService {
                     event: 'attendance.session_opened',
                     after: {
                         attendance_type: input.attendance_type,
-                        section_id: section.id,
+                        section_id: section.sectionId,
                         session_date: input.session_date,
                         subject_offering_id: offeringId,
                         period_label: periodLabel,
@@ -464,7 +468,7 @@ export class SessionService {
                         attendance_type: input.attendance_type,
                         academic_year_id: section.academicYearId,
                         class_id: section.classId,
-                        section_id: section.id,
+                        section_id: section.sectionId,
                         session_date: input.session_date,
                         subject_offering_id: offeringId,
                         period_label: periodLabel,

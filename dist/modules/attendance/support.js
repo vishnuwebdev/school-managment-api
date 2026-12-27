@@ -1,6 +1,6 @@
-import { and, eq, sql } from 'drizzle-orm';
-import { attendanceSettings, attendanceStatuses, tenantSettings, } from '../../db/schema/index.js';
-import { AuthorizationError, BusinessRuleError, ValidationError } from '../../shared/errors.js';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { academicClasses, academicSections, academicYears, attendanceSettings, attendanceStatuses, tenantSettings, } from '../../db/schema/index.js';
+import { AuthorizationError, BusinessRuleError, NotFoundError, ValidationError, } from '../../shared/errors.js';
 import { hasTenantWideScope, scopesFor } from '../access/authorization.service.js';
 export const SUBJECT_FEATURE = 'attendance.subject';
 /** Raw SQL rows. Reports use aliased raw SQL: drizzle renders correlated subqueries unqualified. */
@@ -146,3 +146,81 @@ export function assertEditWindow(principal, settings, session, today) {
     if (daysBetween(session.sessionDate, today) > settings.editWindowDays)
         throw new BusinessRuleError('OPERATION_NOT_ALLOWED', `Attendance can only be edited within ${settings.editWindowDays} days of the session date`, { reason: 'EDIT_WINDOW_CLOSED', edit_window_days: settings.editWindowDays });
 }
+/**
+ * Resolve `{section_id}` or `{class_id, academic_year_id?}` to a place the caller may use
+ * with `permission`, or 404. A class that has sections that year is refused: its
+ * attendance is taken per section.
+ */
+export async function loadPlace(ex, tenantId, principal, permission, input, lock = false, 
+/** Reports may still read a class's own registers from before it got sections. */
+allowSplit = false) {
+    if (input.section_id) {
+        const q = ex
+            .select({
+            sec: academicSections,
+            classCode: academicClasses.code,
+            className: academicClasses.name,
+            yearCode: academicYears.code,
+        })
+            .from(academicSections)
+            .innerJoin(academicClasses, eq(academicClasses.id, academicSections.classId))
+            .innerJoin(academicYears, eq(academicYears.id, academicSections.academicYearId))
+            .where(and(eq(academicSections.id, input.section_id), eq(academicSections.tenantId, tenantId)));
+        const [r] = await (lock ? q.for(lock) : q);
+        if (!r || !sectionInScope(principal, permission, r.sec))
+            throw new NotFoundError('Section');
+        return {
+            classId: r.sec.classId,
+            classCode: r.classCode,
+            className: r.className,
+            sectionId: r.sec.id,
+            sectionCode: r.sec.code,
+            sectionName: r.sec.name,
+            academicYearId: r.sec.academicYearId,
+            yearCode: r.yearCode,
+            status: r.sec.status,
+        };
+    }
+    const [year] = await ex
+        .select({ id: academicYears.id, code: academicYears.code })
+        .from(academicYears)
+        .where(and(eq(academicYears.tenantId, tenantId), input.academic_year_id
+        ? eq(academicYears.id, input.academic_year_id)
+        : eq(academicYears.isCurrent, true)));
+    if (!year)
+        throw new NotFoundError('Academic year');
+    const q = ex
+        .select()
+        .from(academicClasses)
+        .where(and(eq(academicClasses.id, input.class_id ?? ''), eq(academicClasses.tenantId, tenantId)));
+    const [k] = await (lock ? q.for(lock) : q);
+    if (!k || !sectionInScope(principal, permission, { id: '', classId: k.id }))
+        throw new NotFoundError('Class');
+    const [split] = await ex
+        .select({ id: academicSections.id })
+        .from(academicSections)
+        .where(and(eq(academicSections.tenantId, tenantId), eq(academicSections.classId, k.id), eq(academicSections.academicYearId, year.id), inArray(academicSections.status, ['ACTIVE', 'DRAFT'])))
+        .limit(1);
+    if (split && !allowSplit)
+        throw new BusinessRuleError('OPERATION_NOT_ALLOWED', `${k.name} has sections: take attendance for each section`, { reason: 'CLASS_HAS_SECTIONS', class_id: k.id });
+    return {
+        classId: k.id,
+        classCode: k.code,
+        className: k.name,
+        sectionId: null,
+        sectionCode: null,
+        sectionName: null,
+        academicYearId: year.id,
+        yearCode: year.code,
+        status: k.status,
+    };
+}
+/** SQL filter for a place's rows on a table aliased `alias` (section_id / class_id / academic_year_id). */
+export const placeSql = (alias, p) => {
+    const a = sql.raw(alias);
+    return p.sectionId
+        ? sql `${a}.section_id = ${p.sectionId}`
+        : sql `${a}.class_id = ${p.classId} and ${a}.section_id is null and ${a}.academic_year_id = ${p.academicYearId}`;
+};
+/** How a place's section is shown: null for a class without sections. */
+export const placeSection = (p) => p.sectionId ? { id: p.sectionId, code: p.sectionCode, name: p.sectionName } : null;

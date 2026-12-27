@@ -52,15 +52,30 @@ export const UpdateSettingsBody = z.object({
     late_counts_as_present: z.boolean().optional(),
 });
 // ---- Sessions ------------------------------------------------------------------
-export const OpenSessionBody = z.object({
+/**
+ * Whose register: a section, or a class without sections (`class_id`; its year is
+ * `academic_year_id`, by default the current one).
+ */
+const PlaceFields = {
+    section_id: z.uuid().optional(),
+    class_id: z.uuid().optional(),
+    academic_year_id: z.uuid().optional(),
+};
+const onePlace = [
+    (b) => !!b.section_id !== !!b.class_id,
+    { message: 'Send section_id, or class_id for a class without sections', path: ['section_id'] },
+];
+export const OpenSessionBody = z
+    .object({
     attendance_type: z.enum(ATTENDANCE_TYPE).default('DAILY'),
-    section_id: z.uuid(),
+    ...PlaceFields,
     session_date: IsoDate,
     /** SUBJECT sessions only. */
     subject_offering_id: z.uuid().optional(),
     /** SUBJECT sessions only: "Period 2", "08:00"… Distinguishes several sessions of one offering per day. */
     period_label: z.string().trim().min(1).max(40).optional(),
-});
+})
+    .refine(...onePlace);
 export const SessionListQuery = PaginationQuery.extend({
     section_id: z.uuid().optional(),
     class_id: z.uuid().optional(),
@@ -112,6 +127,7 @@ export const ApproveCorrectionBody = z.object({ note: z.string().trim().max(500)
 export const RejectCorrectionBody = z.object({ reason: Reason });
 export const CorrectionListQuery = PaginationQuery.extend({
     status: z.enum(ATTENDANCE_CORRECTION_STATUS).optional(),
+    class_id: z.uuid().optional(),
     section_id: z.uuid().optional(),
     student_id: z.uuid().optional(),
     session_id: z.uuid().optional(),
@@ -121,12 +137,10 @@ export const CorrectionListQuery = PaginationQuery.extend({
 });
 // ---- Reads / reports ---------------------------------------------------------------
 export const TodayQuery = z.object({ date: IsoDate.optional() });
-export const RegisterQuery = z.object({
-    section_id: z.uuid(),
-    date_from: IsoDate,
-    date_to: IsoDate,
-});
-export const MonthlyQuery = z.object({ section_id: z.uuid(), month: Month });
+export const RegisterQuery = z
+    .object({ ...PlaceFields, date_from: IsoDate, date_to: IsoDate })
+    .refine(...onePlace);
+export const MonthlyQuery = z.object({ ...PlaceFields, month: Month }).refine(...onePlace);
 export const DefaultersQuery = PaginationQuery.extend({
     academic_year_id: z.uuid().optional(),
     class_id: z.uuid().optional(),
