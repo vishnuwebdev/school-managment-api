@@ -26,6 +26,14 @@ beforeAll(async () => {
   });
   yearId = y.body.data.id;
   await api.post(`/academic-years/${yearId}/activate`, { complete_current: true });
+  // No weekly off days: these tests use today's date, which may fall on a Sunday.
+  const cal = await api.get('/calendar/settings');
+  const off = await api.put('/calendar/settings', {
+    weekly_off_days: [],
+    off_saturdays: [],
+    version: cal.body.data.version ?? 0,
+  });
+  expect(off.status, JSON.stringify(off.body)).toBe(200);
   classId = (await api.post('/academic-classes', { code: uniq('G'), name: 'Grade 8', sequence: 8 }))
     .body.data.id;
   const sec = async (c: string) =>

@@ -1,3 +1,4 @@
+import { inIndia } from '../../shared/address.js';
 import { z } from 'zod';
 import { ADMISSION_STATUS, ENROLLMENT_STATUS, ENROLLMENT_TYPE, GENDER, GUARDIAN_CHANNEL, GUARDIAN_RELATION, ADMISSION_NUMBER_MODE, ADMISSION_TYPE, BLOOD_GROUP, GUARDIAN_STATUS, STUDENT_STATUS, } from '../../db/schema/index.js';
 import { PaginationQuery } from '../../shared/pagination.js';
@@ -18,7 +19,8 @@ const Address = z
     country: z.string().length(2).toUpperCase().nullable().optional(),
 })
     .nullable()
-    .optional();
+    .optional()
+    .transform(inIndia);
 const Phone = z
     .string()
     .trim()

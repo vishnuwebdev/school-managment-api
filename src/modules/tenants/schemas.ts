@@ -1,3 +1,4 @@
+import { inIndia } from '../../shared/address.js';
 import { z } from 'zod';
 import { PaymentBody } from '../billing/billing.schemas.js';
 import { BILLING_INTERVAL } from '../../db/schema/index.js';
@@ -20,6 +21,7 @@ export const TenantProfileFields = {
       postal_code: nullableText(20),
       country: z.string().length(2).toUpperCase().nullable().optional(),
     })
+    .transform(inIndia)
     .optional(),
 };
 

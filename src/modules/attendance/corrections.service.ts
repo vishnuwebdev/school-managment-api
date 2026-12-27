@@ -343,7 +343,7 @@ export class CorrectionService {
   private baseFrom = sql`from attendance_corrections k
       join attendance_records r on r.tenant_id = k.tenant_id and r.id = k.record_id
       join attendance_sessions s on s.tenant_id = r.tenant_id and s.id = r.session_id
-      join academic_sections sec on sec.tenant_id = s.tenant_id and sec.id = s.section_id
+      left join academic_sections sec on sec.tenant_id = s.tenant_id and sec.id = s.section_id
       join academic_classes cl on cl.tenant_id = s.tenant_id and cl.id = s.class_id
       join students st on st.tenant_id = r.tenant_id and st.id = r.student_id
       join attendance_statuses os on os.tenant_id = k.tenant_id and os.id = k.old_status_id
@@ -419,7 +419,7 @@ export class CorrectionService {
         id: r.session_id,
         session_date: r.session_date,
         attendance_type: r.attendance_type,
-        section: { id: r.section_id, name: r.sec_name },
+        section: r.section_id ? { id: r.section_id, name: r.sec_name } : null,
         class: { id: r.class_id, name: r.cl_name },
       },
       student: {
@@ -457,6 +457,7 @@ export class CorrectionService {
     await this.config.ensureDefaults(c.tenantId);
     const extra: SQL[] = [];
     if (q.status) extra.push(sql`k.status = ${q.status}`);
+    if (q.class_id) extra.push(sql`s.class_id = ${q.class_id}`);
     if (q.section_id) extra.push(sql`s.section_id = ${q.section_id}`);
     if (q.student_id) extra.push(sql`r.student_id = ${q.student_id}`);
     if (q.session_id) extra.push(sql`s.id = ${q.session_id}`);

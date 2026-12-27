@@ -578,6 +578,38 @@ describe('copying periods, classes without sections, and status', () => {
     });
     expect(status.owners.find((o: Json) => o.id === F.s7A).periods).toBeGreaterThan(0);
   });
+
+  it("a class's timetable moves to its first section when the class is split (2026-12-22)", async () => {
+    const klass = (
+      await ok(await api.post('/academic-classes', { code: uniq('C'), name: 'Split' }), 201)
+    ).id;
+    const p = await ok(
+      await period(api, {
+        class_id: klass,
+        kind: 'BREAK',
+        name: 'Break',
+        start_time: '10:00',
+        end_time: '10:15',
+      }),
+      201,
+    );
+    const sectionOf = async (code: string) =>
+      (
+        await ok(
+          await api.post(`/academic-years/${F.yearId}/sections`, {
+            class_id: klass,
+            code,
+            name: `Section ${code}`,
+          }),
+          201,
+        )
+      ).id;
+    const a = await sectionOf('A');
+    const listA = await ok(await api.get(`/timetable/periods?section_id=${a}`));
+    expect(listA.periods.map((x: Json) => x.id)).toContain(p.id); // shown on Section A, not lost
+    const b = await sectionOf('B');
+    expect((await ok(await api.get(`/timetable/periods?section_id=${b}`))).periods).toHaveLength(0); // later sections start empty
+  });
 });
 
 describe('views from the live timetable', () => {

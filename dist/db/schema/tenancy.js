@@ -16,7 +16,8 @@ export const tenants = mysqlTable('tenants', {
     city: varchar('city', { length: 100 }),
     state: varchar('state', { length: 100 }),
     postalCode: varchar('postal_code', { length: 20 }),
-    country: char('country', { length: 2 }),
+    /** India market: always IN (0060). */
+    country: char('country', { length: 2 }).default('IN'),
     version: version(),
     activatedAt: dt('activated_at'),
     suspendedAt: dt('suspended_at'),
