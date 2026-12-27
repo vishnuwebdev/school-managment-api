@@ -121,7 +121,7 @@ export const attendanceSessions = mysqlTable(
      * SUBJECT session per offering+section (or class)+date+period. UNIQUE on it (with tenant) forbids competing sessions.
      */
     sessionKey: varchar('session_key', { length: 200 }).generatedAlwaysAs(
-      sql`(IF(\`attendance_type\` = 'DAILY', CONCAT('D:', \`academic_year_id\`, ':', IFNULL(\`section_id\`, CONCAT('C', \`class_id\`)), ':', \`session_date\`), CONCAT('S:', IFNULL(\`subject_offering_id\`, ''), ':', IFNULL(\`section_id\`, CONCAT('C', \`class_id\`)), ':', \`session_date\`, ':', IFNULL(\`period_label\`, ''))))`,
+      sql`(IF(\`attendance_type\` = 'DAILY', CONCAT('D:', RTRIM(\`academic_year_id\`), ':', IFNULL(RTRIM(\`section_id\`), CONCAT('C', RTRIM(\`class_id\`))), ':', \`session_date\`), CONCAT('S:', IFNULL(RTRIM(\`subject_offering_id\`), ''), ':', IFNULL(RTRIM(\`section_id\`), CONCAT('C', RTRIM(\`class_id\`))), ':', \`session_date\`, ':', IFNULL(\`period_label\`, ''))))`,
       { mode: 'virtual' },
     ),
     startedAt: dt('started_at').notNull(),
