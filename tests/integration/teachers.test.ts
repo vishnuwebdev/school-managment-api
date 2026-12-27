@@ -37,6 +37,14 @@ async function structure(a: Api, label: string): Promise<Structure> {
   });
   const yearId = y.body.data.id;
   await a.post(`/academic-years/${yearId}/activate`, { complete_current: true });
+  // No weekly off days: these tests use today's date, which may fall on a Sunday.
+  const cal = await a.get('/calendar/settings');
+  const off = await a.put('/calendar/settings', {
+    weekly_off_days: [],
+    off_saturdays: [],
+    version: cal.body.data.version ?? 0,
+  });
+  expect(off.status, JSON.stringify(off.body)).toBe(200);
   const cls = async (c: string, seq: number) =>
     (await a.post('/academic-classes', { code: `${c}${label}`, name: c, sequence: seq })).body.data
       .id;
