@@ -49,4 +49,17 @@ describe('MariaDB compatibility', () => {
       expect(hits, rule.hint).toEqual([]);
     });
   }
+
+  // Migrations before 0059 are already on the server, so they stay as they are.
+  it('new migrations wrap ids in RTRIM inside generated columns', () => {
+    const dir = fileURLToPath(new URL('../../drizzle', import.meta.url));
+    const hits = readdirSync(dir)
+      .filter((name) => name.endsWith('.sql') && name >= '0059')
+      .filter((name) =>
+        readFileSync(join(dir, name), 'utf8')
+          .split('\n')
+          .some((l) => /(?<!RTRIM\()`\w+_id`/.test(l.split('GENERATED ALWAYS')[1] ?? '')),
+      );
+    expect(hits, 'MariaDB cannot index a generated column built from char ids').toEqual([]);
+  });
 });

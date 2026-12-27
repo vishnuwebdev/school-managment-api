@@ -1,3 +1,4 @@
+import { inIndia } from '../../shared/address.js';
 import { z } from 'zod';
 import {
   ASSIGNMENT_ROLE,
@@ -28,7 +29,8 @@ const Address = z
     country: z.string().length(2).toUpperCase().nullable().optional(),
   })
   .nullable()
-  .optional();
+  .optional()
+  .transform(inIndia);
 const Phone = z
   .string()
   .trim()

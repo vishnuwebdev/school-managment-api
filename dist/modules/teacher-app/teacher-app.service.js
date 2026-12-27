@@ -132,7 +132,11 @@ export class TeacherAppService {
         const classTeacherOf = new Set(mine.class_teacher_of.map((x) => x.section_id));
         // Product owner, 26 Oct 2026: My classes lists only sections where I have a
         // period on the timetable, plus the section I am class teacher of.
-        const shown = registers.sections.filter((s) => scheduled.has(String(s.section.id)) || classTeacherOf.has(String(s.section.id)));
+        // shortcut: the teacher app takes registers per section only; classes without sections are
+        // marked in the admin panel until the app learns them.
+        const shown = registers.sections.flatMap((s) => s.section && (scheduled.has(String(s.section.id)) || classTeacherOf.has(String(s.section.id)))
+            ? [{ ...s, section: s.section }]
+            : []);
         const subjectsFor = (sectionId, classId) => mine.teaching
             .filter((t) => t.section_id === sectionId || (t.section_id === null && t.class_id === classId))
             .map((t) => ({ assignment_id: t.assignment_id, role: t.role, subject: t.subject }));

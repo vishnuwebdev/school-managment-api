@@ -1,4 +1,17 @@
-import { and, asc, count, desc, eq, inArray, like, ne, or, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  like,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Deps } from '../../container.js';
 import type { Executor } from '../../db/client.js';
@@ -12,6 +25,7 @@ import {
   subjects,
 } from '../../db/schema/index.js';
 import { CLASS_PHASE, type ClassPhase } from '../../db/schema/enums.js';
+import { timetablePeriods } from '../../db/schema/timetable.js';
 import type { Actor } from '../../platform/context.js';
 import { recordChange } from '../../platform/record.js';
 import { todayIso } from '../../shared/dates.js';
@@ -851,6 +865,19 @@ export class AcademicService {
               eq(academicSections.academicYearId, yearId),
               eq(academicSections.classId, input.class_id),
               eq(academicSections.code, input.code),
+            ),
+          );
+        // A class's own timetable is hidden once it has sections (and its lessons still
+        // keep teachers and rooms busy), so it becomes this first section's timetable.
+        await tx
+          .update(timetablePeriods)
+          .set({ academicSectionId: row!.id })
+          .where(
+            and(
+              eq(timetablePeriods.tenantId, tenantId),
+              eq(timetablePeriods.academicClassId, input.class_id),
+              eq(timetablePeriods.academicYearId, yearId),
+              isNull(timetablePeriods.academicSectionId),
             ),
           );
         await recordChange(tx, actor, tenantId, {

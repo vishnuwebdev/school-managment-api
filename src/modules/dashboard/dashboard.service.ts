@@ -145,8 +145,18 @@ export class DashboardService {
       threshold,
       today: t.totals,
       present_percent: null as number | null,
-      not_started: [] as { section_id: string; label: string; session_id: string | null }[],
-      in_progress: [] as { section_id: string; label: string; session_id: string | null }[],
+      not_started: [] as {
+        section_id: string | null;
+        class_id?: string;
+        label: string;
+        session_id: string | null;
+      }[],
+      in_progress: [] as {
+        section_id: string | null;
+        class_id?: string;
+        label: string;
+        session_id: string | null;
+      }[],
       trend: [] as { date: string; percent: number | null; marked: number }[],
       by_class: [] as { class_id: string; name: string; percent: number | null; marked: number }[],
     };
@@ -196,14 +206,16 @@ export class DashboardService {
       marked: num(r.marked),
     }));
     const label = (x: (typeof t.sections)[number]) =>
-      x.section.name && x.section.name !== x.class.name
+      x.section?.name && x.section.name !== x.class.name
         ? `${x.class.name} · ${x.section.name}`
         : x.class.name;
     const pick = (state: string) =>
       t.sections
         .filter((x) => x.state === state)
         .map((x) => ({
-          section_id: String(x.section.id),
+          // null = a class without sections (class_id is its register).
+          section_id: x.section ? String(x.section.id) : null,
+          class_id: String(x.class.id),
           label: label(x),
           session_id: x.session_id,
         }));

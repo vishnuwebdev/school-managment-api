@@ -14,6 +14,9 @@ export default async function setup() {
     port: Number(url.port || 3306),
     user: decodeURIComponent(url.username),
     password: decodeURIComponent(url.password),
+    // CI's MySQL 8.4 has no TLS; this first login fetches its RSA key and warms the auth cache,
+    // so the pool and test connections after it log in without one. Test-only, never in src/.
+    allowPublicKeyRetrieval: true,
   });
   await admin.query(`DROP DATABASE IF EXISTS \`${dbName}\``);
   // MariaDB (production) has no utf8mb4_0900_ai_ci; the tests run on either engine.
