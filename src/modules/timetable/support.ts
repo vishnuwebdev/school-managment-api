@@ -288,13 +288,20 @@ export async function resolveOwner(
   };
 }
 
-/** SQL filter for the periods of an owner (or the School default day when null). */
+/** SQL filter for an owner's own periods (or the School default day when null). */
 export const ownerFilter = (owner: Owner | null): SQL =>
   owner === null
-    ? sql`${timetablePeriods.academicClassId} is null and ${timetablePeriods.academicSectionId} is null`
+    ? sql`${timetablePeriods.academicClassId} is null and ${timetablePeriods.academicSectionId} is null and ${timetablePeriods.schoolWide} = 0`
     : owner.sectionId
       ? sql`${timetablePeriods.academicSectionId} = ${owner.sectionId}`
       : sql`${timetablePeriods.academicSectionId} is null and ${timetablePeriods.academicClassId} = ${owner.classId} and ${timetablePeriods.academicYearId} = ${owner.yearId}`;
+
+/** The daily activities of the whole school. */
+export const schoolWideFilter: SQL = sql`${timetablePeriods.schoolWide} = 1`;
+
+/** An owner's whole day: its own periods and the school's daily activities. */
+export const dayFilter = (owner: Owner | null): SQL =>
+  sql`((${ownerFilter(owner)}) or ${schoolWideFilter})`;
 
 export const inList = (col: SQL | Parameters<typeof eq>[0], ids: string[]) =>
   sql`${col} in (${sql.join(

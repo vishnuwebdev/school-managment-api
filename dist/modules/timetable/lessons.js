@@ -203,6 +203,8 @@ export const periodBrief = (p) => ({
     is_teaching: p.kind === 'LESSON',
     /** The weekdays it runs on; null = every working day. */
     days_of_week: p.daysOfWeek ?? null,
+    /** A daily activity of the whole school, shown in every class's day. */
+    school_wide: p.schoolWide,
     status: p.status,
 });
 const teacherBrief = (t) => t ? { id: t.id, teacher_number: t.teacherNumber, full_name: fullName(t) } : null;

@@ -24,11 +24,11 @@ import type { DayViewQuery, ExportQuery, ViewQuery, WorkloadQuery } from './time
 import {
   currentYearId,
   DAY_NAMES,
+  dayFilter,
   hhmm,
   isoWeekday,
   loadClassOwner,
   loadSection,
-  ownerFilter,
   readSettings,
   requireWide,
   schoolToday,
@@ -89,7 +89,7 @@ export class ViewService {
     );
   }
 
-  /** An owner's week: its own periods as rows, with what happens each working day. */
+  /** An owner's week: its periods and the school's daily activities as rows, with what happens each working day. */
   private ownerGrid(periods: LoadedPeriod[], settings: SettingsRow) {
     const days = this.days(settings);
     const active = periods.filter((lp) => lp.p.status === 'ACTIVE');
@@ -193,7 +193,7 @@ export class ViewService {
       sectionName: s.name,
       sectionCode: s.code,
     };
-    const periods = await loadPeriods(this.db, tenantId, { extra: ownerFilter(owner) });
+    const periods = await loadPeriods(this.db, tenantId, { extra: dayFilter(owner) });
     return {
       timetable: LIVE,
       academic_year_id: s.academicYearId,
@@ -228,7 +228,7 @@ export class ViewService {
       sectionName: null,
       sectionCode: null,
     };
-    const periods = await loadPeriods(this.db, tenantId, { extra: ownerFilter(owner) });
+    const periods = await loadPeriods(this.db, tenantId, { extra: dayFilter(owner) });
     return {
       timetable: LIVE,
       academic_year_id: yearId,
@@ -386,7 +386,7 @@ export class ViewService {
       const s = await loadSection(this.db, tenantId, q.section_id, principal, 'timetable.read');
       const periods = (
         await loadPeriods(this.db, tenantId, {
-          extra: ownerFilter({
+          extra: dayFilter({
             kind: 'SECTION',
             sectionId: s.id,
             classId: s.classId,

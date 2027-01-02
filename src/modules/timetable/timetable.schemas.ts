@@ -54,7 +54,13 @@ const OwnerFields = {
   /** For a class without sections; defaults to the current academic year. */
   academic_year_id: z.uuid().optional(),
 };
-export const OwnerQuery = z.object(OwnerFields);
+export const OwnerQuery = z.object({
+  ...OwnerFields,
+  /** `true` = only the daily activities of the whole school. */
+  school_wide: z.literal('true').optional(),
+});
+/** Whole-school activities: remove the classes' own breaks at that time (else 409 CONFIRMATION_REQUIRED). */
+const ReplaceBreaks = z.boolean().default(false);
 /** The weekdays a period runs on (ISO 1–7); null or left out on create = every working day. */
 const DaysOfWeek = z.array(z.number().int().min(1).max(7)).max(7).nullable();
 const LessonFields = {
@@ -75,7 +81,18 @@ export const CreatePeriodBody = z
     kind: z.enum(PERIOD_KIND).default('LESSON'),
     display_order: z.number().int().min(0).max(10_000).default(0),
     days_of_week: DaysOfWeek.optional(),
+    /** A daily activity of the whole school (assembly, lunch, break): part of every class's day. */
+    school_wide: z.boolean().default(false),
+    replace_breaks: ReplaceBreaks,
     ...LessonFields,
+  })
+  .refine((b) => !b.school_wide || (!b.section_id && !b.class_id), {
+    message: 'An activity of the whole school belongs to no class',
+    path: ['school_wide'],
+  })
+  .refine((b) => !b.school_wide || b.kind !== 'LESSON', {
+    message: 'An activity of the whole school cannot be a lesson',
+    path: ['kind'],
   })
   .refine((b) => b.start_time < b.end_time, {
     message: 'The end time must be after the start time',
@@ -89,6 +106,7 @@ export const UpdatePeriodBody = z.object({
   kind: z.enum(PERIOD_KIND).optional(),
   display_order: z.number().int().min(0).max(10_000).optional(),
   days_of_week: DaysOfWeek.optional(),
+  replace_breaks: ReplaceBreaks,
   ...LessonFields,
 });
 export const DayParams = z.object({ id: z.uuid(), day: z.coerce.number().int().min(1).max(7) });

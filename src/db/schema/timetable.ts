@@ -1,4 +1,5 @@
 import {
+  boolean,
   foreignKey,
   index,
   int,
@@ -87,12 +88,17 @@ export const timetablePeriods = mysqlTable(
     /**
      * Whose day the period belongs to: a section (class set too), a class without
      * sections (section NULL), or neither = the School default day (a template that
-     * sections copy times from; it takes no lessons).
+     * sections copy times from; it takes no lessons), unless `schoolWide`.
      */
     academicClassId: ref('academic_class_id'),
     academicSectionId: ref('academic_section_id'),
     /** The year of the section / class day. NULL only for the School default day (a template). */
     academicYearId: ref('academic_year_id'),
+    /**
+     * A daily activity of the whole school (assembly, lunch, short break): it belongs to no
+     * class and is part of every class's day, never a lesson.
+     */
+    schoolWide: boolean('school_wide').notNull().default(false),
     /** Lesson periods of a section or class: what is taught, by whom, where (every working day). */
     subjectOfferingId: ref('subject_offering_id'),
     teachingAssignmentId: ref('teaching_assignment_id'),

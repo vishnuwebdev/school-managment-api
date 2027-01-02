@@ -348,6 +348,8 @@ export const periodBrief = (p: PeriodRow) => ({
   is_teaching: p.kind === 'LESSON',
   /** The weekdays it runs on; null = every working day. */
   days_of_week: p.daysOfWeek ?? null,
+  /** A daily activity of the whole school, shown in every class's day. */
+  school_wide: p.schoolWide,
   status: p.status,
 });
 

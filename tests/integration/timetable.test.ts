@@ -684,6 +684,135 @@ describe('views from the live timetable', () => {
   });
 });
 
+describe('daily routine: activities for the whole school (2026-12-29)', () => {
+  it('an activity set once is in every class, and replaces their own breaks after a yes', async () => {
+    const B = await h.provisionSchool();
+    const b = B.admin.api;
+    const f = await fixture(b);
+    const day = async (q: string) =>
+      (await ok(await b.get(`/timetable/periods?${q}`))).periods as Json[];
+    const own = await ok(
+      await period(b, {
+        section_id: f.s7A,
+        name: 'Own lunch',
+        kind: 'LUNCH',
+        start_time: '12:00',
+        end_time: '12:40',
+      }),
+      201,
+    );
+    const lunch = {
+      school_wide: true,
+      name: 'Lunch',
+      kind: 'LUNCH',
+      start_time: '12:10',
+      end_time: '12:40',
+    };
+    // 7A has its own lunch then: ask first, change nothing.
+    const ask = await b.post('/timetable/periods', lunch);
+    expect(ask.status).toBe(409);
+    expect(code(ask)).toBe('CONFIRMATION_REQUIRED');
+    expect(await day('school_wide=true')).toHaveLength(0);
+    const made = await ok(
+      await b.post('/timetable/periods', { ...lunch, replace_breaks: true }),
+      201,
+    );
+    expect(made).toMatchObject({ school_wide: true, owner: null });
+    expect((await b.get(`/timetable/periods/${own.id}`)).status).toBe(404);
+
+    // Every section, and a class without sections, has it; the usual period times do not.
+    for (const q of [
+      `section_id=${f.s7A}`,
+      `section_id=${f.s8A}`,
+      `class_id=${f.nursery}&academic_year_id=${f.yearId}`,
+    ])
+      expect((await day(q)).map((p) => p.name)).toEqual(['Lunch']);
+    expect(await day('')).toHaveLength(0);
+    const week = await ok(await b.get(`/timetable/views/section/${f.s7B}`));
+    expect(week.periods[0]).toMatchObject({ name: 'Lunch', school_wide: true });
+    // It does not count as the section's own timetable.
+    const row = async () =>
+      (await ok(await b.get('/timetable/status'))).owners.find((o: Json) => o.id === f.s7B);
+    expect((await row()).state).toBe('NO_PERIODS');
+
+    // A lesson cannot be put on top of it.
+    const lesson = (start: string, end: string) =>
+      period(b, {
+        section_id: f.s7A,
+        name: 'Maths',
+        start_time: start,
+        end_time: end,
+        subject_offering_id: f.math7,
+      });
+    const over = await lesson('12:30', '13:10');
+    expect(reason(over)).toBe('PERIOD_OVERLAP');
+    expect(over.body.error.message).toContain('whole school');
+    await ok(await lesson('12:40', '13:20'), 201);
+
+    // Moving it once moves it everywhere, but never on top of a lesson.
+    const blocked = await b.patch(`/timetable/periods/${made.id}`, {
+      version: made.version,
+      end_time: '12:50',
+      replace_breaks: true,
+    });
+    expect(reason(blocked)).toBe('PERIOD_OVERLAP');
+    expect(blocked.body.error.message).toContain('Grade 7 Section A');
+    await ok(
+      await b.patch(`/timetable/periods/${made.id}`, {
+        version: made.version,
+        start_time: '12:00',
+        end_time: '12:30',
+      }),
+    );
+    expect((await day(`section_id=${f.s8A}`))[0]).toMatchObject({ start_time: '12:00' });
+
+    expect((await b.delete(`/timetable/periods/${made.id}`)).status).toBe(204);
+    expect(await day(`section_id=${f.s8A}`)).toHaveLength(0);
+    // Another school never saw it.
+    expect((await ok(await api.get('/timetable/periods?school_wide=true'))).periods).toHaveLength(
+      0,
+    );
+  });
+
+  it('on some weekdays only, a class keeps its own break on the others', async () => {
+    const own = await ok(
+      await period(api, {
+        section_id: F.s8A,
+        name: 'Own break',
+        kind: 'BREAK',
+        start_time: '15:00',
+        end_time: '15:15',
+      }),
+      201,
+    );
+    const made = await ok(
+      await api.post('/timetable/periods', {
+        school_wide: true,
+        name: 'Assembly',
+        kind: 'ASSEMBLY',
+        start_time: '15:00',
+        end_time: '15:20',
+        days_of_week: [1],
+        replace_breaks: true,
+      }),
+      201,
+    );
+    const kept = await ok(await api.get(`/timetable/periods/${own.id}`));
+    expect(kept.days_of_week).not.toContain(1);
+    expect(kept.days_of_week.length).toBeGreaterThan(2);
+    await api.delete(`/timetable/periods/${made.id}`);
+    await api.delete(`/timetable/periods/${own.id}`);
+  });
+
+  it('takes no lessons and belongs to no class', async () => {
+    const base = { school_wide: true, name: 'X', start_time: '16:00', end_time: '16:10' };
+    expect((await api.post('/timetable/periods', { ...base, kind: 'LESSON' })).status).toBe(422);
+    expect(
+      (await api.post('/timetable/periods', { ...base, kind: 'BREAK', section_id: F.s8A })).status,
+    ).toBe(422);
+  });
+});
+
 describe('a new academic year', () => {
   it("copies last year's timetable where sections, subjects and teachers still match", async () => {
     const y2 = (

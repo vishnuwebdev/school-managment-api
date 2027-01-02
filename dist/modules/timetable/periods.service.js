@@ -1,10 +1,10 @@
-import { and, eq, inArray, like, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, like, ne, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
-import { academicClasses, academicSections, subjectOfferings, teachingAssignments, timetableDayOverrides, timetablePeriods, timetableVenues, } from '../../db/schema/index.js';
+import { academicClasses, academicSections, academicYears, subjectOfferings, teachingAssignments, timetableDayOverrides, timetablePeriods, timetableVenues, } from '../../db/schema/index.js';
 import { recordChange } from '../../platform/record.js';
 import { BusinessRuleError, ConflictError, isDuplicateKeyError, NotFoundError, } from '../../shared/errors.js';
 import { assertNoClash, cellOf, findClashes, lessonPresent, lessonProblems, lessonsOf, loadPeriods, periodBrief, specPresent, ownerPresent, clashPresent, } from './lessons.js';
-import { currentYearId, DAY_NAMES, daysOverlap, normalizeDays, runsOn, hhmm, hhmmss, loadYear, ownerFilter, readSettings, requireWide, resolveOwner, sectionInScope, validationIssue, } from './support.js';
+import { currentYearId, DAY_NAMES, dayFilter, daysOverlap, normalizeDays, runsOn, hhmm, hhmmss, loadYear, ownerFilter, readSettings, requireWide, resolveOwner, schoolWideFilter, sectionInScope, validationIssue, } from './support.js';
 const PERIOD_CODE_PREFIX = {
     LESSON: 'P',
     BREAK: 'BRK',
@@ -49,12 +49,16 @@ export class PeriodService {
             return null;
         return resolveOwner(ex, tenantId, q, principal, permission);
     }
-    /** The periods of a section / class (with subject, teacher and weekday exceptions), or of the School default day. */
+    /**
+     * The day of a section / class (its periods with subject, teacher and weekday exceptions, and
+     * the school's daily activities), the School default day, or only those activities.
+     */
     async list(tenantId, q, principal) {
         await this.config.ensureSettings(tenantId);
         const owner = await this.ownerOf(this.db, tenantId, q, principal, 'timetable.read');
         const settings = await readSettings(this.db, tenantId);
-        const periods = await loadPeriods(this.db, tenantId, { extra: ownerFilter(owner) });
+        const extra = q.school_wide ? schoolWideFilter : owner ? dayFilter(owner) : ownerFilter(null);
+        const periods = await loadPeriods(this.db, tenantId, { extra });
         return {
             owner: owner ? ownerPresent(owner) : null,
             academic_year_id: owner?.yearId ?? null,
@@ -181,15 +185,78 @@ export class PeriodService {
         }
         return { offeringId: off.id, assignmentId: a.id, teacherId: a.teacherId, venueId };
     }
-    /** Active periods of the same school day must not overlap on a weekday they share. */
+    /** Active periods of the same school day (the school's daily activities included) must not overlap on a weekday they share. */
     async assertNoOverlap(tx, tenantId, owner, start, end, days, exceptId) {
         const rows = await tx
             .select()
             .from(timetablePeriods)
-            .where(and(eq(timetablePeriods.tenantId, tenantId), eq(timetablePeriods.status, 'ACTIVE'), ownerFilter(owner), exceptId ? ne(timetablePeriods.id, exceptId) : undefined, sql `${timetablePeriods.startTime} < ${hhmmss(end)} and ${timetablePeriods.endTime} > ${hhmmss(start)}`));
+            .where(and(eq(timetablePeriods.tenantId, tenantId), eq(timetablePeriods.status, 'ACTIVE'), dayFilter(owner), exceptId ? ne(timetablePeriods.id, exceptId) : undefined, sql `${timetablePeriods.startTime} < ${hhmmss(end)} and ${timetablePeriods.endTime} > ${hhmmss(start)}`));
         const clash = rows.filter((r) => daysOverlap(r.daysOfWeek, days));
         if (clash.length)
-            throw reject('PERIOD_OVERLAP', `The period overlaps ${clash[0].name} (${hhmm(clash[0].startTime)}–${hhmm(clash[0].endTime)})`, { overlapping: clash.map(periodBrief) });
+            throw reject('PERIOD_OVERLAP', `The period overlaps ${clash[0].name} (${hhmm(clash[0].startTime)}–${hhmm(clash[0].endTime)})${clash[0].schoolWide ? ', which is set for the whole school' : ''}`, { overlapping: clash.map(periodBrief) });
+    }
+    /**
+     * Make room for a whole-school activity in every class of the open years (and in the School
+     * default day). Another activity or a lesson at that time refuses it. The classes' own breaks
+     * need [replace]: they stop running on the activity's days, and are deleted when no day is left.
+     * Returns what was replaced, for the audit log.
+     */
+    async makeRoom(tx, tenantId, workingDays, a, replace, actor) {
+        const rows = await tx
+            .select({ id: timetablePeriods.id, days: timetablePeriods.daysOfWeek })
+            .from(timetablePeriods)
+            .leftJoin(academicYears, and(eq(academicYears.tenantId, timetablePeriods.tenantId), eq(academicYears.id, timetablePeriods.academicYearId)))
+            .leftJoin(academicSections, and(eq(academicSections.tenantId, timetablePeriods.tenantId), eq(academicSections.id, timetablePeriods.academicSectionId)))
+            .where(and(eq(timetablePeriods.tenantId, tenantId), eq(timetablePeriods.status, 'ACTIVE'), a.exceptId ? ne(timetablePeriods.id, a.exceptId) : undefined, sql `${timetablePeriods.startTime} < ${hhmmss(a.end)} and ${timetablePeriods.endTime} > ${hhmmss(a.start)}`, or(isNull(academicYears.id), inArray(academicYears.status, ['DRAFT', 'UPCOMING', 'ACTIVE'])), or(isNull(academicSections.id), inArray(academicSections.status, ['ACTIVE', 'DRAFT']))));
+        const ids = rows.filter((r) => daysOverlap(r.days, a.days)).map((r) => r.id);
+        if (!ids.length)
+            return [];
+        const hit = (await loadPeriods(tx, tenantId, { periodIds: ids })).map((lp) => ({
+            p: lp.p,
+            label: `${lp.p.schoolWide ? 'the whole school' : (lp.owner?.title ?? 'the usual period times')}: ${lp.p.name} (${hhmm(lp.p.startTime)}–${hhmm(lp.p.endTime)})`,
+        }));
+        const few = (xs) => xs
+            .slice(0, 3)
+            .map((x) => x.label)
+            .join(', ') + (xs.length > 3 ? ` and ${xs.length - 3} more` : '');
+        const fixed = hit.filter((x) => x.p.schoolWide || x.p.kind === 'LESSON');
+        if (fixed.length)
+            throw reject('PERIOD_OVERLAP', `${a.name} (${a.start}–${a.end}) overlaps ${few(fixed)}. Move ${fixed.length === 1 ? 'it' : 'them'} first or choose another time.`, { overlapping: fixed.map((x) => periodBrief(x.p)) });
+        if (!replace)
+            throw new ConflictError('CONFIRMATION_REQUIRED', `Classes have their own break at this time: ${few(hit)}. ${a.name} will replace ${hit.length === 1 ? 'it' : 'them'}.`, { replaces: hit.map((x) => x.label) });
+        for (const { p } of hit) {
+            const left = a.days
+                ? (p.daysOfWeek ?? workingDays).filter((d) => !a.days.includes(d)).sort((x, y) => x - y)
+                : [];
+            if (left.length)
+                await tx
+                    .update(timetablePeriods)
+                    .set({ daysOfWeek: left, version: p.version + 1, updatedBy: actor.userId })
+                    .where(eq(timetablePeriods.id, p.id));
+            else
+                await tx.delete(timetablePeriods).where(eq(timetablePeriods.id, p.id));
+        }
+        return hit.map((x) => x.label);
+    }
+    /**
+     * Copied periods that fit beside the school's daily activities: own breaks at that time are
+     * left out, lessons are returned as [blocked].
+     */
+    async fitActivities(tx, tenantId, list, period) {
+        const activities = await tx
+            .select()
+            .from(timetablePeriods)
+            .where(and(eq(timetablePeriods.tenantId, tenantId), eq(timetablePeriods.status, 'ACTIVE'), schoolWideFilter));
+        const free = (x) => {
+            const p = period(x);
+            return !activities.some((a) => a.startTime < p.endTime &&
+                a.endTime > p.startTime &&
+                daysOverlap(a.daysOfWeek, p.daysOfWeek));
+        };
+        return {
+            fits: list.filter(free),
+            blocked: list.filter((x) => period(x).kind === 'LESSON' && !free(x)),
+        };
     }
     /**
      * The weekdays a period runs on, from the request: sorted, only teaching days,
@@ -217,6 +284,7 @@ export class PeriodService {
             const owner = await this.ownerOf(tx, tenantId, input, principal, 'timetable.manage');
             if (!owner)
                 requireWide(principal, 'timetable.manage');
+            let replaced = [];
             const teaching = input.kind === 'LESSON' && owner !== null;
             if (!teaching && (input.subject_offering_id || input.teacher_id || input.venue_id))
                 throw validationIssue('subject_offering_id', owner
@@ -225,7 +293,10 @@ export class PeriodService {
             if (teaching && !input.subject_offering_id)
                 throw validationIssue('subject_offering_id', 'Choose the subject of this lesson period');
             const days = this.daysFor(input.days_of_week, settings.workingDays);
-            await this.assertNoOverlap(tx, tenantId, owner, input.start_time, input.end_time, days);
+            if (input.school_wide)
+                replaced = await this.makeRoom(tx, tenantId, settings.workingDays, { name: input.name, start: input.start_time, end: input.end_time, days }, input.replace_breaks, actor);
+            else
+                await this.assertNoOverlap(tx, tenantId, owner, input.start_time, input.end_time, days);
             const lesson = teaching
                 ? await this.resolveLesson(tx, tenantId, owner, {
                     subject_offering_id: input.subject_offering_id,
@@ -245,6 +316,7 @@ export class PeriodService {
                     endTime: hhmmss(input.end_time),
                     kind: input.kind,
                     displayOrder: input.display_order,
+                    schoolWide: input.school_wide,
                     academicClassId: owner?.classId ?? null,
                     academicSectionId: owner?.sectionId ?? null,
                     academicYearId: owner?.yearId ?? null,
@@ -272,7 +344,12 @@ export class PeriodService {
                 entityId: id,
                 event: 'timetable_period.created',
                 after: view,
-                payload: { code, kind: input.kind, owner: view.owner },
+                payload: {
+                    code,
+                    kind: input.kind,
+                    owner: view.owner,
+                    ...(input.school_wide ? { school_wide: true, replaced } : {}),
+                },
             });
         });
         return this.get(tenantId, id, principal);
@@ -291,6 +368,8 @@ export class PeriodService {
             if (start >= end)
                 throw validationIssue('end_time', 'The end time must be after the start time');
             const kind = input.kind ?? p.kind;
+            if (p.schoolWide && kind === 'LESSON')
+                throw validationIssue('kind', 'An activity of the whole school cannot be a lesson');
             const owner = before.owner;
             const teaching = kind === 'LESSON' && owner !== null;
             if (!teaching && (input.subject_offering_id || input.teacher_id || input.venue_id))
@@ -298,7 +377,10 @@ export class PeriodService {
             const days = input.days_of_week !== undefined
                 ? this.daysFor(input.days_of_week, settings.workingDays)
                 : p.daysOfWeek;
-            if (p.status === 'ACTIVE')
+            let replaced = [];
+            if (p.status === 'ACTIVE' && p.schoolWide)
+                replaced = await this.makeRoom(tx, tenantId, settings.workingDays, { name: input.name ?? p.name, start, end, days, exceptId: id }, input.replace_breaks, actor);
+            else if (p.status === 'ACTIVE')
                 await this.assertNoOverlap(tx, tenantId, owner, start, end, days, id);
             const set = {
                 startTime: hhmmss(start),
@@ -367,7 +449,10 @@ export class PeriodService {
                 event: 'timetable_period.updated',
                 before: this.present(before, settings.workingDays),
                 after: this.present(after, settings.workingDays),
-                payload: { changed: Object.keys(input).filter((k) => k !== 'version') },
+                payload: {
+                    changed: Object.keys(input).filter((k) => k !== 'version' && k !== 'replace_breaks'),
+                    ...(replaced.length ? { replaced } : {}),
+                },
             });
         });
         return this.get(tenantId, id, principal);
@@ -380,7 +465,15 @@ export class PeriodService {
             this.assertScope(before, principal, 'timetable.manage');
             if (before.p.status === to)
                 return;
-            if (to === 'ACTIVE')
+            if (to === 'ACTIVE' && before.p.schoolWide)
+                await this.makeRoom(tx, tenantId, settings.workingDays, {
+                    name: before.p.name,
+                    start: hhmm(before.p.startTime),
+                    end: hhmm(before.p.endTime),
+                    days: before.p.daysOfWeek,
+                    exceptId: id,
+                }, false, actor);
+            else if (to === 'ACTIVE')
                 await this.assertNoOverlap(tx, tenantId, before.owner, hhmm(before.p.startTime), hhmm(before.p.endTime), before.p.daysOfWeek, id);
             await tx
                 .update(timetablePeriods)
@@ -548,7 +641,10 @@ export class PeriodService {
                 .where(and(eq(timetablePeriods.tenantId, tenantId), eq(timetablePeriods.status, 'ACTIVE'), ownerFilter(from)));
             if (!source.length)
                 throw reject('NOTHING_TO_COPY', 'There are no periods to copy there');
-            for (const p of source) {
+            const { fits, blocked } = await this.fitActivities(tx, tenantId, source, (p) => p);
+            if (blocked.length)
+                throw reject('PERIOD_OVERLAP', `${blocked[0].name} (${hhmm(blocked[0].startTime)}–${hhmm(blocked[0].endTime)}) overlaps a daily activity of the whole school`);
+            for (const p of fits) {
                 await tx.insert(timetablePeriods).values({
                     id: uuidv7(),
                     tenantId,
@@ -670,7 +766,10 @@ export class PeriodService {
                     const list2 = activeAssignments.filter((a) => a.subjectOfferingId === offId);
                     return (list2.find((a) => a.teacherId === teacherId) ?? (list2.length === 1 ? list2[0] : null));
                 };
-                for (const lp of list) {
+                const { fits, blocked } = await this.fitActivities(tx, tenantId, list, (lp) => lp.p);
+                for (const { p } of blocked)
+                    report.skipped.push(`${o.title}: ${p.name} (${hhmm(p.startTime)}–${hhmm(p.endTime)}) overlaps a daily activity of the whole school`);
+                for (const lp of fits) {
                     const off = lp.p.kind === 'LESSON' ? mapOffering(lp.p.subjectOfferingId) : null;
                     const a = off ? assignmentFor(off.id, lp.p.teacherId) : null;
                     const id = uuidv7();

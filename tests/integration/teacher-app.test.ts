@@ -8,6 +8,8 @@ import { code, createHarness, uniq, type Api, type Harness } from '../helpers.js
 let h: Harness;
 let A: Awaited<ReturnType<Harness['provisionSchool']>>;
 let api: Api;
+// Registers open on today's date (IST), so the academic year is always the current one.
+const YEAR = new Date(Date.now() + 5.5 * 3_600_000).getUTCFullYear();
 let yearId: string;
 let classId: string;
 let secA: string;
@@ -21,8 +23,8 @@ beforeAll(async () => {
   const y = await api.post('/academic-years', {
     code: `Y-${uniq('y')}`,
     name: 'Year',
-    start_date: '2026-01-01',
-    end_date: '2026-12-31',
+    start_date: `${YEAR}-01-01`,
+    end_date: `${YEAR}-12-31`,
   });
   yearId = y.body.data.id;
   await api.post(`/academic-years/${yearId}/activate`, { complete_current: true });
@@ -59,7 +61,7 @@ async function student(section: string, first: string) {
       academic_year_id: yearId,
       class_id: classId,
       section_id: section,
-      start_date: '2026-01-02',
+      start_date: `${YEAR}-01-01`,
     },
   });
   expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -190,7 +192,7 @@ describe('teacher app API', () => {
     const otherClass = (
       await api.post('/academic-classes', { code: uniq('G'), name: 'Grade 11', sequence: 11 })
     ).body.data.id as string;
-    const day = '2026-11-12';
+    const day = `${YEAR}-11-12`;
     const ev = async (title: string, audience: string, classIds?: string[]) => {
       const res = await api.post('/calendar/events', {
         type: 'EVENT',
