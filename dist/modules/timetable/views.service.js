@@ -5,7 +5,7 @@ import { csvLine } from '../../shared/csv.js';
 import { NotFoundError } from '../../shared/errors.js';
 import { fullName } from '../teachers/support.js';
 import { cellOf, lessonPresent, lessonsOf, loadPeriods, periodBrief, specPresent, } from './lessons.js';
-import { currentYearId, DAY_NAMES, hhmm, isoWeekday, loadClassOwner, loadSection, ownerFilter, readSettings, requireWide, schoolToday, sectionInScope, } from './support.js';
+import { currentYearId, DAY_NAMES, dayFilter, hhmm, isoWeekday, loadClassOwner, loadSection, readSettings, requireWide, schoolToday, sectionInScope, } from './support.js';
 /** The live timetable needs no version: views say so with `timetable: null` (kept for older clients). */
 const LIVE = null;
 /** A row of a teacher / venue / school grid: one time slot (periods differ per section). */
@@ -51,7 +51,7 @@ export class ViewService {
             classId: l.owner.classId,
         }));
     }
-    /** An owner's week: its own periods as rows, with what happens each working day. */
+    /** An owner's week: its periods and the school's daily activities as rows, with what happens each working day. */
     ownerGrid(periods, settings) {
         const days = this.days(settings);
         const active = periods.filter((lp) => lp.p.status === 'ACTIVE');
@@ -136,7 +136,7 @@ export class ViewService {
             sectionName: s.name,
             sectionCode: s.code,
         };
-        const periods = await loadPeriods(this.db, tenantId, { extra: ownerFilter(owner) });
+        const periods = await loadPeriods(this.db, tenantId, { extra: dayFilter(owner) });
         return {
             timetable: LIVE,
             academic_year_id: s.academicYearId,
@@ -166,7 +166,7 @@ export class ViewService {
             sectionName: null,
             sectionCode: null,
         };
-        const periods = await loadPeriods(this.db, tenantId, { extra: ownerFilter(owner) });
+        const periods = await loadPeriods(this.db, tenantId, { extra: dayFilter(owner) });
         return {
             timetable: LIVE,
             academic_year_id: yearId,
@@ -279,7 +279,7 @@ export class ViewService {
         if (q.section_id) {
             const s = await loadSection(this.db, tenantId, q.section_id, principal, 'timetable.read');
             const periods = (await loadPeriods(this.db, tenantId, {
-                extra: ownerFilter({
+                extra: dayFilter({
                     kind: 'SECTION',
                     sectionId: s.id,
                     classId: s.classId,
