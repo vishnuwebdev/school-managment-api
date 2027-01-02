@@ -84,7 +84,7 @@ export function timetableRoutes(
       method: 'get',
       path: '/timetable/periods',
       summary:
-        'The periods of a section (section_id), of a class without sections (class_id + academic_year_id), or of the School default day (neither). Each lesson period has its subject, teacher and venue, and the state of every working day',
+        'The periods of a section (section_id), of a class without sections (class_id + academic_year_id), of the School default day (neither), or the daily activities of the whole school (school_wide=true). The day of a section or class includes those activities. Each lesson period has its subject, teacher and venue, and the state of every working day',
       tags: TAG_P,
       access: 'tenant',
       permissions: ['timetable.read'],
@@ -98,7 +98,7 @@ export function timetableRoutes(
       method: 'post',
       path: '/timetable/periods',
       summary:
-        'Add a period to a section / class (or the School default day). A LESSON period of a section or class needs subject_offering_id (and teacher_id when several teachers teach it); it is live on every working day at once. 422 PERIOD_OVERLAP, SCHEDULE_CLASH (teacher or venue busy), NO_TEACHING_ASSIGNMENT, AMBIGUOUS_TEACHER',
+        'Add a period to a section / class (or the School default day), or with school_wide an activity in the day of every class (assembly, lunch, break; 409 CONFIRMATION_REQUIRED when classes have their own break then, until replace_breaks is true). A LESSON period of a section or class needs subject_offering_id (and teacher_id when several teachers teach it); it is live on every working day at once. 422 PERIOD_OVERLAP, SCHEDULE_CLASH (teacher or venue busy), NO_TEACHING_ASSIGNMENT, AMBIGUOUS_TEACHER',
       tags: TAG_P,
       access: 'tenant',
       permissions: ['timetable.manage'],

@@ -428,6 +428,13 @@
       "when": 1795100000000,
       "tag": "0060_country_india",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "5",
+      "when": 1795200000000,
+      "tag": "0061_school_activities",
+      "breakpoints": true
     }
   ]
 }
